@@ -71,6 +71,12 @@ export RNAD_LEARNER_BACKEND=parallel RNAD_PARALLEL_VECTOR=0 RNAD_PREP_CODEC=orjs
 cd "$safe/work/engine"
 printf 'Confirmed production input on GitHub; no VM compute.\n' >&3
 floor=510
+test "$used" -le $((415*1024*1024))
+ledger="$safe/ledger"
+mkdir "$ledger"
+last_work=
+last_boot=
+first_generation="$g"
 while (( segment_end - $(date +%s) >= floor && g-initial<100 )); do
   boot="$safe/work/bootstrap-g$g"
   next="$safe/work/bootstrap-g$((g+1))"
@@ -81,33 +87,46 @@ while (( segment_end - $(date +%s) >= floor && g-initial<100 )); do
   phase=train
   epoch="$(date +%s)"
   printf 'Started official generation %s on GitHub.\n' "$g" >&3
-  seconds=$((segment_end-epoch-32))
+  seconds=$((segment_end-epoch-70))
   if (( seconds > 850 )); then seconds=850; fi
-  timeout --kill-after=4s "${seconds}s" python -u "$here/production_generation.py" "$work" "$boot"
+  if ! timeout --kill-after=4s "${seconds}s" python -u "$here/production_generation.py" "$work" "$boot"; then
+    printf 'Generation did not complete; sealing the prior verified generation if available.\n' >&3
+    rm -rf -- "$work"
+    test -n "$last_work" || exit 1
+    break
+  fi
   phase=handoff
   python "$here/long_state.py" next "$boot" "$work/output" "$next" "$started" "$deadline" "$run_id" "$initial"
-  phase=save
-  target="$safe/save-g$((g+1))"
-  git init -q "$target"
-  mkdir "$target/input" "$target/return"
-  tar -czf "$target/boot.tar.gz" -C "$safe/work" "$(basename "$next")"
-  split -b 480K -d -a 3 "$target/boot.tar.gz" "$target/input/boot.part-"
-  cp "$work/strict.json" "$target/return/verification.json"
-  cp "$work/output/generation$((g+1))-index.json" "$target/return/checkpoint-index.json"
-  cp "$work/output/generation$((g+1))-report.json" "$target/return/report.json"
-  newused="$(python "$here/long-save-index.py" "$work" "$target" "$g" "$run_id" "$used")"
-  rm -f "$target/boot.tar.gz"
-  git -C "$target" add -- input return
-  git -C "$target" -c user.name=league-runner -c user.email=league-runner@users.noreply.github.com commit -qm 'Seal verified private league checkpoint'
-  ref="refs/heads/ghlong/$session/g$((g+1))/input"
-  test "$(date +%s)" -lt "$segment_end"
-  gs -C "$target" push -q "$remote" "HEAD:$ref"
-  test "$(gs -C "$target" ls-remote --heads "$remote" "$ref" | cut -f1)" = "$(git -C "$target" rev-parse HEAD)"
-  g=$((g+1)); used=$newused
-  printf 'Saved generation %s privately; 1280 matches and audits, 40 ordered updates.\n' "$g" >&3
-  # Only this job's unneeded temporary data; the saved checkpoint has been verified and reread remotely.
-  rm -rf -- "$work" "$boot" "$target"
-  elapsed=$(( $(date +%s)-epoch+40 )); if (( elapsed > floor )); then floor=$elapsed; fi
-  if (( used > 1820*1024*1024 )); then break; fi
+  python "$here/compact-window.py" "$boot" "$work" "$next" "$ledger" "$run_id"
+  if test -n "$last_work"; then rm -rf -- "$last_work" "$last_boot"; fi
+  last_work="$work"
+  last_boot="$boot"
+  g=$((g+1))
+  printf 'Verified generation %s locally: 1280 matches and audits and 40 updates; awaiting durable window save.\n' "$g" >&3
+  elapsed=$(( $(date +%s)-epoch+80 )); if (( elapsed > floor )); then floor=$elapsed; fi
 done
-printf 'Hosted production segment stopped at a durable checkpoint.\n' >&3
+if test -z "$last_work"; then
+  printf 'No complete generation in this window.\n' >&3
+  exit 1
+fi
+phase=save
+target="$safe/save-g$g"
+git init -q "$target"
+mkdir "$target/input" "$target/return"
+mv -- "$ledger" "$target/return/lineage"
+tar -czf "$target/boot.tar.gz" -C "$safe/work" "bootstrap-g$g"
+split -b 480K -d -a 3 "$target/boot.tar.gz" "$target/input/boot.part-"
+cp "$last_work/strict.json" "$target/return/verification.json"
+cp "$last_work/output/generation${g}-index.json" "$target/return/checkpoint-index.json"
+cp "$last_work/output/generation${g}-report.json" "$target/return/report.json"
+newused="$(python "$here/long-save-index.py" "$last_work" "$target" "$((g-1))" "$run_id" "$used")"
+test "$newused" -le $((450*1024*1024))
+rm -f "$target/boot.tar.gz"
+git -C "$target" add -- input return
+git -C "$target" -c user.name=league-runner -c user.email=league-runner@users.noreply.github.com commit -qm 'Seal verified private league window and its generation lineage'
+ref="refs/heads/ghlong/$session/g$g/input"
+test "$(date +%s)" -lt "$segment_end"
+gs -C "$target" push -q "$remote" "HEAD:$ref"
+test "$(gs -C "$target" ls-remote --heads "$remote" "$ref" | cut -f1)" = "$(git -C "$target" rev-parse HEAD)"
+printf 'Saved generation %s privately with %s chained verified generations this window.\n' "$g" "$((g-first_generation))" >&3
+
