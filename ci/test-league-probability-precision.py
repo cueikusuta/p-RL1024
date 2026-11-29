@@ -1,0 +1,68 @@
+"""Synthetic regression; no model training, checkpoints, data, or network."""
+import math
+import types
+import unittest
+
+import torch
+
+from league_probability_precision import install, logged_policy, replay_policy
+from scripts.rnad import shared_league_learner as learner
+from scripts.rnad.two_player import rnad_targets
+
+
+def case(pi, magnet):
+    return {'actor': 0, 'phase': 'battle', 'pi': pi, 'magnet': magnet,
+            'action_index': 0, 'behavior_prob': .99, 'reward': (1, -1), 'value': .4}
+
+
+class ProbabilityPrecisionTests(unittest.TestCase):
+    def test_positive_receipt_lost_in_single_precision(self):
+        logged = [1.0, math.exp(-120)]
+        old = torch.tensor(logged, dtype=torch.float32)
+        self.assertEqual(old[1], 0)
+        with self.assertRaisesRegex(ValueError, 'Illegal/missing'):
+            rnad_targets([case(old, old)])
+        kept = logged_policy(logged)
+        self.assertEqual(kept.dtype, torch.float64)
+        self.assertGreater(kept[1], 0)
+        self.assertTrue(torch.isfinite(rnad_targets([case(kept, kept)])[0]['q_targets']).all())
+
+    def test_positive_learner_softmax_recovers(self):
+        logits = torch.tensor([0., -120.], dtype=torch.float32)
+        old = torch.softmax(logits, -1)
+        self.assertEqual(old[1], 0)
+        with self.assertRaisesRegex(ValueError, 'Illegal/missing'):
+            rnad_targets([case(old, old)])
+        kept = replay_policy(logits)
+        self.assertEqual(kept.dtype, torch.float64)
+        self.assertGreater(kept[1], 0)
+        self.assertTrue(torch.isfinite(rnad_targets([case(kept, kept)])[0]['q_targets']).all())
+
+    def test_ordinary_path_remains_bit_identical_and_float32(self):
+        logits = torch.tensor([0., -.3, -3.])
+        pi = torch.softmax(logits, -1)
+        self.assertEqual(replay_policy(logits).dtype, pi.dtype)
+        torch.testing.assert_close(replay_policy(logits), pi, rtol=0, atol=0)
+        torch.testing.assert_close(logged_policy(pi.tolist()), pi, rtol=0, atol=0)
+
+    def test_truly_invalid_probability_still_fails(self):
+        for bad in (logged_policy([1., 0.]), logged_policy([1.1, -.1]),
+                    replay_policy(torch.tensor([0., float('-inf')]))):
+            with self.subTest(value=bad):
+                with self.assertRaisesRegex(ValueError, 'Illegal/missing'):
+                    rnad_targets([case(bad, bad)])
+
+    def test_exact_pinned_boundary_install_and_fail_closed_on_drift(self):
+        module = types.SimpleNamespace(**vars(learner))
+        original = module._match_loss
+        install(module)
+        self.assertIsNot(module._match_loss, original)
+        self.assertIs(learner._match_loss, original)
+        self.assertIs(module._match_loss.__globals__['league_replay_policy'], replay_policy)
+        self.assertSetEqual(set(module._match_loss.__code__.co_varnames), set(original.__code__.co_varnames))
+        with self.assertRaisesRegex(RuntimeError, 'Pinned learner probability expressions changed'):
+            install(types.SimpleNamespace(_match_loss=self.test_exact_pinned_boundary_install_and_fail_closed_on_drift))
+
+
+if __name__ == '__main__':
+    unittest.main()

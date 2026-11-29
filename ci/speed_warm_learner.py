@@ -10,6 +10,9 @@ def init(model,target,magnet,flat,active,spans):
     global _W
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
+    if os.environ.get("LEAGUE_PROD_CPU")=="4":
+        from league_probability_precision import install
+        install(l)
     _W=model,target,magnet,flat,active,spans
 _GRADIENT_FRAME_FILES=('speed_warm_learner.py','shared_league_learner.py','two_player.py','integrated_policy_v1.py')
 

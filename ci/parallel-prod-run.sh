@@ -154,6 +154,8 @@ CPU
   timeout --kill-after=4s 310s python -u "$here/speed-chain-generation.py" "$work" "$boot" &
   sim_pid=$!
   await_both
+  precision_workers="$(grep -c '^Probability precision: widened positive support\.$' "$safe/private.log" || true)"
+  printf 'G%s probability precision recovery: %s worker notices (run total).\n' "$g" "$precision_workers" >&3
   python - "$work/learner-cpu.json" "$g" >&3 <<'CPU'
 import json,sys
 v=json.load(open(sys.argv[1])); assert v['parallel_workers']==4 and v['available_vcpus']>=4
