@@ -29,7 +29,7 @@ class SignedDownloadOnly(urllib.request.HTTPRedirectHandler):
 
 def request(url, method="GET", data=None, content_type=None, accept="application/vnd.github+json"):
     token = os.environ["HANDOFF_HTTP_TOKEN"]
-    if not re.fullmatch(r"[A-Za-z0-9_-]+",token):
+    if not token or any(not 33 <= ord(c) <= 126 for c in token):
         raise RuntimeError("malformed scoped token")
     headers={"Authorization":"Bearer "+token,"Accept":accept,"X-GitHub-Api-Version":"2022-11-28"}
     if content_type: headers["Content-Type"]=content_type
