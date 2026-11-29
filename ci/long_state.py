@@ -39,23 +39,23 @@ def handoff(boot,out,where,start,deadline,run,initial):
     prior=j(boot/'continuation-context.json')
     index=j(boot/'checkpoint-index.json')
     restart_previous = (
-        initial == index['generation'] == 516
-        and index['prior_generation_checkpoint_sha256']=='bcef9b3033b5bb6f96558bcfc0d1ce138e92c4e439c7e948a21ecca1ae06d5fb'
+        initial == index['generation'] == 588
+        and index['prior_generation_checkpoint_sha256']=='8f6daaa3d38ac270a926caeb466793558c3fa6862b76093da0b9f48c26ac19d3'
         and prior.get('new_budget_phase') == 'GitHub-only 10-hour production'
-        and prior.get('start_epoch') == 1795815513
-        and prior.get('deadline_epoch') == 1795851513
+        and prior.get('start_epoch') == 1795897930
+        and prior.get('deadline_epoch') == 1795933930
         and prior['deadline_epoch'] < start
     )
-    if prior.get('new_budget_phase')!='GitHub-only 10-hour production' or restart_previous:
-        assert index['generation']==initial and budget==36000 and start<=time.time()<deadline
-        ctx={'schema':h.ARTIFACT_SCHEMA,'new_budget_phase':'GitHub-only 10-hour production','source_run_id':run,
+    if restart_previous:
+        assert index['generation']==initial and budget==14400 and start<=time.time()<deadline
+        ctx={'schema':h.ARTIFACT_SCHEMA,'new_budget_phase':'G600 user-authorized continuation','source_run_id':run,
             'start_epoch':start,'deadline_epoch':deadline,'budget_seconds':budget,'original_generation':initial,
             'new_continuation_source_sha':h._git_sha(),'original_checkpoint_sha256':index['prior_generation_checkpoint_sha256']}
         (boot/'continuation-context.json').write_text(json.dumps(ctx))
         (boot/'file-pins.sha256').write_text(''.join(f'{digest(f)}  {f.relative_to(boot)}\n' for f in sorted(boot.rglob('*')) if f.is_file() and f.name!='file-pins.sha256'))
     else:
         ctx=prior
-        assert ctx['start_epoch']==start and ctx['deadline_epoch']==deadline and budget==36000
+        assert ctx.get('new_budget_phase')=='G600 user-authorized continuation' and ctx['start_epoch']==start and ctx['deadline_epoch']==deadline and budget==14400 and initial==588 and 588<index['generation']<600
     s=Path(h.__file__).read_text(); needle='expected_run = 44897382403 if combined else 44318145987'
     assert s.count(needle)==1
     s=s.replace(needle,'expected_run = approved["source_run_id"] if context == approved else (44897382403 if combined else 44318145987)')
