@@ -45,7 +45,11 @@ git init -q "$safe/boot"
 gs -C "$safe/boot" fetch -q --depth=1 "$remote" "refs/heads/$source"
 test "$(git -C "$safe/boot" rev-parse FETCH_HEAD)" = "$pin"
 git -C "$safe/boot" checkout -q --detach FETCH_HEAD
-cat "$safe"/boot/input/boot.part-* > "$safe/boot.tar.gz"
+if test -e "$safe/boot/input/index.json" && python -c 'import json,sys; raise SystemExit(0 if "release_asset" in json.load(open(sys.argv[1])) else 1)' "$safe/boot/input/index.json"; then
+  HANDOFF_HTTP_TOKEN="$token" python "$here/release_handoff.py" fetch "$safe/boot.tar.gz" "$safe/boot/input/index.json"
+else
+  cat "$safe"/boot/input/boot.part-* > "$safe/boot.tar.gz"
+fi
 python - "$safe" "$g" <<'PY'
 import hashlib,json,sys
 from pathlib import Path
@@ -70,7 +74,7 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export RNAD_LEARNER_BACKEND=parallel RNAD_PARALLEL_VECTOR=0 RNAD_PREP_CODEC=orjson RNAD_PREP_FAST_JSON=1 RNAD_LEARNER_JSON_CODEC=orjson
 cd "$safe/work/engine"
 printf 'Confirmed production input on GitHub; no VM compute.\n' >&3
-floor=510
+floor=590
 test "$used" -le $((1900*1024*1024))
 checkpoint_boundary=$(( (g/100+1)*100 ))
 ledger="$safe/ledger"
@@ -88,7 +92,7 @@ while (( segment_end - $(date +%s) >= floor && g<checkpoint_boundary && g<1000 )
   phase=train
   epoch="$(date +%s)"
   printf 'Started official generation %s on GitHub.\n' "$g" >&3
-  seconds=$((segment_end-epoch-70))
+  seconds=$((segment_end-epoch-150))
   if (( seconds > 850 )); then seconds=850; fi
   if ! timeout --kill-after=4s "${seconds}s" python -u "$here/production_generation.py" "$work" "$boot"; then
     printf 'Generation did not complete; sealing the prior verified generation if available.\n' >&3
@@ -104,7 +108,7 @@ while (( segment_end - $(date +%s) >= floor && g<checkpoint_boundary && g<1000 )
   last_boot="$boot"
   g=$((g+1))
   printf 'Verified generation %s locally: 1280 matches and audits and 40 updates; awaiting durable window save.\n' "$g" >&3
-  elapsed=$(( $(date +%s)-epoch+80 )); if (( elapsed > floor )); then floor=$elapsed; fi
+  elapsed=$(( $(date +%s)-epoch+160 )); if (( elapsed > floor )); then floor=$elapsed; fi
 done
 if test -z "$last_work"; then
   printf 'No complete generation in this window.\n' >&3
@@ -116,13 +120,13 @@ git init -q "$target"
 mkdir "$target/input" "$target/return"
 mv -- "$ledger" "$target/return/lineage"
 tar -czf "$target/boot.tar.gz" -C "$safe/work" "bootstrap-g$g"
-split -b 480K -d -a 3 "$target/boot.tar.gz" "$target/input/boot.part-"
+HANDOFF_HTTP_TOKEN="$token" python "$here/release_handoff.py" upload "$target/boot.tar.gz" "$session" "$g" "$target/input/release-transfer.json" "$run_id"
 cp "$last_work/strict.json" "$target/return/verification.json"
 cp "$last_work/output/generation${g}-index.json" "$target/return/checkpoint-index.json"
 cp "$last_work/output/generation${g}-report.json" "$target/return/report.json"
 newused="$(python "$here/long-save-index.py" "$last_work" "$target" "$((g-1))" "$run_id" "$used")"
 test "$newused" -le $((1900*1024*1024))
-rm -f "$target/boot.tar.gz"
+rm -f "$target/boot.tar.gz" "$target/input/release-transfer.json"
 git -C "$target" add -- input return
 git -C "$target" -c user.name=league-runner -c user.email=league-runner@users.noreply.github.com commit -qm 'Seal verified private league window and its generation lineage'
 ref="refs/heads/ghlong/$session/g$g/input"
