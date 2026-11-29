@@ -13,7 +13,7 @@ def load(path, require_time=True):
     rounds=min(6,(g//100+1)*100-g,1000-g)
     # Seal the already computed G672→674 prefix before diagnosing the G674 rejection.
     if stop_after is not None:
-        assert (g,stop_after)==(672,674) and type(stop_after) is int
+        assert (g,stop_after) in ((672,674),(674,675)) and type(stop_after) is int
         rounds=stop_after-g
     assert 0<b<=1865*1024**2
     if require_time: assert st<=time.time()<end-(rounds*330+180)

@@ -1,4 +1,4 @@
-import time,os,hashlib,json
+import time,os,hashlib,json,traceback
 from pathlib import Path
 from collections import Counter
 import orjson
@@ -11,6 +11,8 @@ def init(model,target,magnet,flat,active,spans):
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     _W=model,target,magnet,flat,active,spans
+_GRADIENT_FRAME_FILES=('speed_warm_learner.py','shared_league_learner.py','two_player.py','integrated_policy_v1.py')
+
 class GradientRejected(ValueError):
     pass
 
@@ -31,7 +33,9 @@ def gradient(job):
         return _gradient(job)
     except ValueError as exc:
         key=_REJECTION.get(str(exc),'unclassified-value')
-        raise GradientRejected(key) from None
+        frames=tuple((Path(t.filename).name,t.lineno) for t in traceback.extract_tb(exc.__traceback__)
+                     if Path(t.filename).name in _GRADIENT_FRAME_FILES)[-5:]
+        raise GradientRejected(key,frames) from None
 
 def _gradient(job):
     i,path,role,sha=job
@@ -98,10 +102,13 @@ def train(root,where,broker,manifest,rows):
             try:
                 r=sorted(self.pool.map(gradient,t,chunksize=1))
             except GradientRejected as exc:
-                reason=str(exc)
+                reason,frames=exc.args
                 if reason not in set(_REJECTION.values()):
                     reason='unclassified-value'
-                print(f'Gradient worker diagnostic: {reason}.',flush=True)
+                safe_frames=['%s:%d' % (name,line) for name,line in frames
+                             if name in _GRADIENT_FRAME_FILES and type(line) is int and line>0]
+                print(f'Gradient worker diagnostic: {reason}.'+
+                      ''.join(' '+item for item in safe_frames[:5]),flush=True)
                 raise
             used_pids.update(row[4] for row in r)
             mapped=time.monotonic_ns()
