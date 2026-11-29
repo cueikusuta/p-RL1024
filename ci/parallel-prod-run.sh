@@ -18,12 +18,22 @@ clean() {
 trap 'code=$?; clean; if (( code != 0 )); then printf "Official parallel league failed during %s. No private data emitted.\n" "$phase" >&4; fi; rm -rf -- "$safe"' EXIT
 started_ms="$(date +%s%3N)"
 await_both() {
-  local finished code=0
+  local finished='' code=0 failed=unknown
   wait -n -p finished "$relay_pid" "$sim_pid" || code=$?
+  if [[ "${finished:-}" == "$sim_pid" ]]; then failed=compute
+  elif [[ "${finished:-}" == "$relay_pid" ]]; then failed=relay; fi
   if (( code == 0 )); then
-    if [[ "$finished" == "$sim_pid" ]]; then wait "$relay_pid" || code=$?; else wait "$sim_pid" || code=$?; fi
+    if [[ "$failed" == compute ]]; then
+      wait "$relay_pid" || { code=$?; failed=relay; }
+    else
+      wait "$sim_pid" || { code=$?; failed=compute; }
+    fi
   fi
-  if (( code != 0 )); then grep -E '^Relay diagnostic: [A-Za-z]+ HTTP [0-9]+ line [0-9]+$' "$safe/private.log" >&4 || true; return "$code"; fi
+  if (( code != 0 )); then
+    printf 'Parallel process diagnostic: %s exit %d at G%d.\n' "$failed" "$code" "$g" >&4
+    grep -E '^(Relay diagnostic: [A-Za-z]+ HTTP [0-9]+ line [0-9]+|Speed controller diagnostic: [A-Za-z]+( [a-zA-Z0-9_-]+\.py:[0-9]+){1,6})$' "$safe/private.log" >&4 || true
+    return "$code"
+  fi
   relay_pid=''; sim_pid=''
 }
 here="$PWD/ci"

@@ -2,6 +2,7 @@
 import concurrent.futures
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -33,7 +34,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 OPENER = urllib.request.build_opener(NoRedirect())
 
-def request(method, url, *, auth=True, accept='application/vnd.github+json', data=None, content_type=None):
+def request(method, url, *, auth=True, accept='application/vnd.github+json', data=None, content_type=None, timeout=30):
     headers = {'Accept': accept, 'User-Agent':'league-speed-relay', 'X-GitHub-Api-Version':'2022-11-28'}
     if auth:
         assert url==API or url.startswith((API+'/', UPLOAD+'/'))
@@ -41,12 +42,45 @@ def request(method, url, *, auth=True, accept='application/vnd.github+json', dat
     if content_type:
         headers['Content-Type'] = content_type
     req = urllib.request.Request(url, headers=headers, method=method, data=data)
-    return OPENER.open(req, timeout=30)
+    return OPENER.open(req, timeout=timeout)
 
-def obj(method, path, body=None):
+def bounded_read(read, deadline=None):
+    """Only retry idempotent reads, within the existing transport budget."""
+    if deadline is None:
+        deadline=time.monotonic()+65
+    for attempt in range(3):
+        remaining=deadline-time.monotonic()
+        if remaining<=0: raise TimeoutError('relay read budget')
+        retry_delay=2**attempt
+        try:
+            return read(min(30,remaining))
+        except urllib.error.HTTPError as exc:
+            retry=exc.headers.get('Retry-After')
+            if exc.code in (403,429) and retry and retry.isdecimal():
+                retry_delay=max(retry_delay,int(retry))
+            elif exc.code in (502,503,504):
+                if retry:
+                    if not retry.isdecimal(): raise
+                    retry_delay=max(retry_delay,int(retry))
+            else: raise
+            if attempt==2: raise
+        except urllib.error.URLError as exc:
+            if not isinstance(exc.reason,(TimeoutError,ConnectionResetError,ConnectionAbortedError)):
+                raise
+            if attempt==2: raise
+        except (TimeoutError,ConnectionResetError,ConnectionAbortedError,http.client.IncompleteRead,http.client.RemoteDisconnected):
+            if attempt==2: raise
+        if time.monotonic()+retry_delay>=deadline: raise TimeoutError('relay read budget')
+        time.sleep(retry_delay)
+
+
+def obj(method, path, body=None, *, deadline=None):
     data = None if body is None else json.dumps(body).encode()
-    with request(method, API+path,data=data,content_type='application/json' if data else None) as res:
-        return json.load(res) if res.status != 204 else None
+    def read(timeout):
+        with request(method, API+path,data=data,content_type='application/json' if data else None,timeout=timeout) as res:
+            return json.load(res) if res.status != 204 else None
+    return bounded_read(read,deadline) if method=='GET' else read(30)
+
 
 def own(r):
     assert r['tag_name'] == TAG and r['name'] == TITLE and r['draft'] is True and r.get('published_at') is None
@@ -152,18 +186,21 @@ def ready_draft():
     assert json.loads(body)=={'run':RUN,'draft':r['id'],'private':True}
     return r
 
-def read_binary(path):
-    try:
-        with request('GET',API+path,accept='application/octet-stream') as res:
-            return res.read(SIZE+1)
-    except urllib.error.HTTPError as e:
-        if e.code not in (302,303,307,308):
-            raise
-        url=e.headers['Location']
-        p=urllib.parse.urlsplit(url)
-        assert p.scheme=='https' and p.netloc in ('release-assets.githubusercontent.com','objects.githubusercontent.com')
-        with request('GET',url,auth=False,accept='application/octet-stream') as res:
-            return res.read(SIZE+1)
+def read_binary(path, *, deadline=None):
+    def read(timeout):
+        try:
+            with request('GET',API+path,accept='application/octet-stream',timeout=timeout) as res:
+                return res.read(SIZE+1)
+        except urllib.error.HTTPError as e:
+            if e.code not in (302,303,307,308):
+                raise
+            url=e.headers['Location']
+            p=urllib.parse.urlsplit(url)
+            assert p.scheme=='https' and p.netloc in ('release-assets.githubusercontent.com','objects.githubusercontent.com')
+            with request('GET',url,auth=False,accept='application/octet-stream',timeout=timeout) as res:
+                return res.read(SIZE+1)
+    return bounded_read(read,deadline)
+
 
 def store_resume(archive,pin):
     assert int(ROUND)<ROUNDS
@@ -232,10 +269,11 @@ def receive(directory,plan):
     g=groups(plan); pending=set(g)
     dst=directory/'packets';dst.mkdir(parents=True,exist_ok=True)
     start=time.monotonic()
+    deadline=start+225
     def fetch(asset):
         name=asset['name']
         assert type(asset['id']) is int and asset['id']>0 and 0<asset['size']<=SIZE
-        body=read_binary(f"/releases/assets/{asset['id']}")
+        body=read_binary(f"/releases/assets/{asset['id']}",deadline=deadline)
         assert len(body)==asset['size'] and asset['digest']=='sha256:'+hashlib.sha256(body).hexdigest()
         names=[k+ext for k in g[name] for ext in ('.zst','.json')]
         with tarfile.open(fileobj=io.BytesIO(body),mode='r:') as t:
@@ -250,10 +288,10 @@ def receive(directory,plan):
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         futures=[]
         while pending:
-            assert time.monotonic()-start<225
+            if time.monotonic()>=deadline: raise TimeoutError('relay receive budget')
             for f in futures:
                 if f.done(): f.result()
-            assets=obj('GET',f"/releases/{r['id']}/assets?per_page=100")
+            assets=obj('GET',f"/releases/{r['id']}/assets?per_page=100",deadline=deadline)
             assert all(a['name'] in g or a['name']==READY for a in assets)
             for a in assets:
                 if a['state']=='uploaded' and a['name'] in pending:
@@ -273,7 +311,7 @@ if __name__=='__main__':
         else: {'create':create,'cleanup':cleanup,'gate':gate,'await_previous':await_previous}[cmd]()
     except Exception as exc:
         loc=exc.__traceback__
-        while loc.tb_next and loc.tb_next.tb_frame.f_code.co_filename.endswith('speed-relay-live.py'):
+        while loc.tb_next and loc.tb_next.tb_frame.f_code.co_filename==__file__:
             loc=loc.tb_next
-        print(f'Relay diagnostic: {type(exc).__name__} HTTP {getattr(exc,"code",0)} line {loc.tb_lineno}',file=sys.stderr)
+        print(f'Relay diagnostic: {type(exc).__name__} HTTP {getattr(exc,"code",0)} line {loc.tb_lineno}',file=sys.stderr,flush=True)
         sys.exit(1)
