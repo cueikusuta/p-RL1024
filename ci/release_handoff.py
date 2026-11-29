@@ -13,6 +13,11 @@ REPO = "cueikusuta/p-rl1024-handoff-private"
 API = "https://api.github.com/repos/" + REPO
 UPLOAD = "https://uploads.github.com/repos/" + REPO
 MAX = 35*1024*1024
+PHASE = "validation"
+
+def stage(name):
+    global PHASE
+    PHASE = name
 
 class SignedDownloadOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -70,7 +75,9 @@ def fetch(dest, pin):
         raise
 
 def upload(archive, session, generation, output, run):
+    stage("repository")
     ensure_private()
+    stage("validation")
     if not re.fullmatch(r"[0-9]{10}",session) or not 601<=generation<=1000 or not 0<int(run)<2**53:
         raise RuntimeError("unexpected window identifiers")
     if not 0<archive.stat().st_size<=MAX:
@@ -78,20 +85,27 @@ def upload(archive, session, generation, output, run):
     binary=archive.read_bytes()
     digest=hashlib.sha256(binary).hexdigest()
     release_tag=f"handoff-{session}-g{generation}-run{run}"
-    release=object_call(API+"/releases",{"tag_name":release_tag,"target_commitish":"02a70cd6113c6047b71c957f3d8260f850926ffb","name":release_tag,"draft":True,"prerelease":True,"make_latest":"false","generate_release_notes":False})
+    stage("release-create")
+    # Default branch avoids requiring permission to write workflow files.
+    release=object_call(API+"/releases",{"tag_name":release_tag,"name":release_tag,"draft":True,"generate_release_notes":False})
+    stage("release-identity")
     release_id=id_check(release["id"])
     if release.get("draft") is not True or release.get("tag_name")!=release_tag:
         raise RuntimeError("release is not the expected private draft")
+    stage("asset-upload")
     asset=object_call(f"{UPLOAD}/releases/{release_id}/assets?name=checkpoint.tar.gz",binary,True)
+    stage("asset-metadata")
     if asset.get("name")!="checkpoint.tar.gz" or asset.get("size")!=len(binary) or asset.get("state")!="uploaded" or asset.get("digest")!="sha256:"+digest:
         raise RuntimeError("provider asset seal mismatch")
     pin={"id":id_check(asset["id"]),"release_id":release_id,"size":len(binary),"sha256":digest}
     readback=archive.with_suffix(".readback")
+    stage("asset-readback")
     fetch(readback,pin)
     readback.unlink()
+    stage("local-seal")
     with output.open("x") as f: json.dump(pin,f)
 
-if __name__=="__main__":
+def main():
     if sys.argv[1]=="upload" and len(sys.argv)==7:
         upload(Path(sys.argv[2]),sys.argv[3],int(sys.argv[4]),Path(sys.argv[5]),sys.argv[6])
     elif sys.argv[1]=="fetch" and len(sys.argv)==4:
@@ -99,3 +113,14 @@ if __name__=="__main__":
         pin=json.loads(Path(sys.argv[3]).read_bytes())
         fetch(Path(sys.argv[2]),pin["release_asset"])
     else: raise RuntimeError("unexpected arguments")
+
+if __name__=="__main__":
+    try:
+        main()
+    except urllib.error.HTTPError as e:
+        code = e.code if type(e.code) is int and 400 <= e.code <= 599 else 0
+        print(f"Release diagnostic: {PHASE} HTTP {code}", file=sys.stderr)
+        sys.exit(2)
+    except Exception:
+        print(f"Release diagnostic: {PHASE} failed", file=sys.stderr)
+        sys.exit(2)

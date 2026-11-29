@@ -120,12 +120,21 @@ git init -q "$target"
 mkdir "$target/input" "$target/return"
 mv -- "$ledger" "$target/return/lineage"
 tar -czf "$target/boot.tar.gz" -C "$safe/work" "bootstrap-g$g"
-HANDOFF_HTTP_TOKEN="$token" python "$here/release_handoff.py" upload "$target/boot.tar.gz" "$session" "$g" "$target/input/release-transfer.json" "$run_id"
+if ! HANDOFF_HTTP_TOKEN="$token" timeout -k 3s 80s python "$here/release_handoff.py" upload "$target/boot.tar.gz" "$session" "$g" "$target/input/release-transfer.json" "$run_id" 2>"$safe/release-diagnostic"; then
+  grep -E '^Release diagnostic: (validation|repository|release-create|release-identity|asset-upload|asset-metadata|asset-readback|local-seal) (HTTP ([45][0-9][0-9]|0)|failed)$' "$safe/release-diagnostic" >&3 || printf 'Release diagnostic: no response within the save budget.\n' >&3
+  test ! -e "$target/input/release-transfer.json"
+  test "$(stat -c %s "$target/boot.tar.gz")" -le $((32*1024*1024))
+  split -b 480K -d -a 3 "$target/boot.tar.gz" "$target/input/boot.part-"
+  printf 'Using the bounded private Git fallback for this window.\n' >&3
+fi
 cp "$last_work/strict.json" "$target/return/verification.json"
 cp "$last_work/output/generation${g}-index.json" "$target/return/checkpoint-index.json"
 cp "$last_work/output/generation${g}-report.json" "$target/return/report.json"
 newused="$(python "$here/long-save-index.py" "$last_work" "$target" "$((g-1))" "$run_id" "$used")"
 test "$newused" -le $((1900*1024*1024))
+if ! test -e "$target/input/release-transfer.json"; then
+  test "$((newused-used))" -le $((35*1024*1024))
+fi
 rm -f "$target/boot.tar.gz" "$target/input/release-transfer.json"
 git -C "$target" add -- input return
 git -C "$target" -c user.name=league-runner -c user.email=league-runner@users.noreply.github.com commit -qm 'Seal verified private league window and its generation lineage'
