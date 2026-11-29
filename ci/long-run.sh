@@ -30,10 +30,10 @@ a=json.load(open(sys.argv[1]))
 assert set(a)=={'session','generation','input','input_ref','start','deadline','initial','bytes'}
 s,g,p,r,st,end,i,b=(a[k] for k in ('session','generation','input','input_ref','start','deadline','initial','bytes'))
 assert re.fullmatch(r'[0-9]{10}',s) and re.fullmatch(r'[a-f0-9]{40}',p)
-assert all(type(x)is int for x in (g,st,end,i,b)) and 588==i and i<=g<600 and 0<=b<1900*1024**2
-assert end-st==14400 and st<=time.time()<end-330
+assert all(type(x)is int for x in (g,st,end,i,b)) and 600==i and i<=g<1000 and 0<=b<=1900*1024**2
+assert end-st==604800 and st<=time.time()<end-330
 expected=f'ghlong/{s}/g{g}/input'
-assert (g>588 and r==expected) or (g==588 and b==390838062 and r=='ghlong/1795897930/g588/input' and p=='d511d932bbe8d7e337ce5444e5d1dfb8c02f7cf8')
+assert (g>600 and r==expected) or (g==600 and b==0 and r=='ghlong/1795945496/g600/input' and p=='02a70cd6113c6047b71c957f3d8260f850926ffb')
 print(s,g,p,r,st,end,i,b)
 PY
 )
@@ -71,13 +71,14 @@ export RNAD_LEARNER_BACKEND=parallel RNAD_PARALLEL_VECTOR=0 RNAD_PREP_CODEC=orjs
 cd "$safe/work/engine"
 printf 'Confirmed production input on GitHub; no VM compute.\n' >&3
 floor=510
-test "$used" -le $((445*1024*1024))
+test "$used" -le $((1900*1024*1024))
+checkpoint_boundary=$(( (g/100+1)*100 ))
 ledger="$safe/ledger"
 mkdir "$ledger"
 last_work=
 last_boot=
 first_generation="$g"
-while (( segment_end - $(date +%s) >= floor && g<600 )); do
+while (( segment_end - $(date +%s) >= floor && g<checkpoint_boundary && g<1000 )); do
   boot="$safe/work/bootstrap-g$g"
   next="$safe/work/bootstrap-g$((g+1))"
   work="$safe/training-g$g"
@@ -120,7 +121,7 @@ cp "$last_work/strict.json" "$target/return/verification.json"
 cp "$last_work/output/generation${g}-index.json" "$target/return/checkpoint-index.json"
 cp "$last_work/output/generation${g}-report.json" "$target/return/report.json"
 newused="$(python "$here/long-save-index.py" "$last_work" "$target" "$((g-1))" "$run_id" "$used")"
-test "$newused" -le $((480*1024*1024))
+test "$newused" -le $((1900*1024*1024))
 rm -f "$target/boot.tar.gz"
 git -C "$target" add -- input return
 git -C "$target" -c user.name=league-runner -c user.email=league-runner@users.noreply.github.com commit -qm 'Seal verified private league window and its generation lineage'
