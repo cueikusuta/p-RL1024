@@ -31,7 +31,7 @@ await_both() {
   fi
   if (( code != 0 )); then
     printf 'Parallel process diagnostic: %s exit %d at G%d.\n' "$failed" "$code" "$g" >&4
-    grep -E '^(Relay diagnostic: [A-Za-z]+ HTTP [0-9]+ line [0-9]+|Speed controller diagnostic: [A-Za-z]+( [a-zA-Z0-9_-]+\.py:[0-9]+){1,6})$' "$safe/private.log" >&4 || true
+    grep -E '^(Relay diagnostic: [A-Za-z]+ HTTP [0-9]+ line [0-9]+|Speed controller diagnostic: [A-Za-z]+( [a-zA-Z0-9_-]+\.py:[0-9]+){1,6}|Gradient worker diagnostic: [a-z-]+\.)$' "$safe/private.log" >&4 || true
     return "$code"
   fi
   relay_pid=''; sim_pid=''

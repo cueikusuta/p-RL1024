@@ -11,7 +11,29 @@ def init(model,target,magnet,flat,active,spans):
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     _W=model,target,magnet,flat,active,spans
+class GradientRejected(ValueError):
+    pass
+
+_REJECTION={
+    'Receipt changed':'receipt-hash',
+    'Frozen actor Magnet differs from replayed Magnet':'magnet-replay',
+    'Cannot skip a phase when training integrated Main':'phase-missing',
+    'Nonfinite shared NeuRD/V-trace objective':'objective-nonfinite',
+    'Illegal/missing policy or behavior probabilities':'policy-probability',
+    'Nonfinite two-player R-NaD target':'target-nonfinite',
+    'Invalid target-network value':'value-invalid',
+    'Invalid all-legal-action NeuRD vectors':'neurd-shape',
+    'Invalid nonfinite NeuRD logits/Q':'neurd-nonfinite',
+}
+
 def gradient(job):
+    try:
+        return _gradient(job)
+    except ValueError as exc:
+        key=_REJECTION.get(str(exc),'unclassified-value')
+        raise GradientRejected(key) from None
+
+def _gradient(job):
     i,path,role,sha=job
     model,target,magnet,flat,active,spans=_W
     tick=time.monotonic_ns()
@@ -73,7 +95,14 @@ def train(root,where,broker,manifest,rows):
             if self.n==2 and broker.vm_actors_done:
                 self.pool.close();self.pool.join()
                 self.n=min(8,len(os.sched_getaffinity(0)));self.pool=self.spawn(self.n)
-            r=sorted(self.pool.map(gradient,t,chunksize=1))
+            try:
+                r=sorted(self.pool.map(gradient,t,chunksize=1))
+            except GradientRejected as exc:
+                reason=str(exc)
+                if reason not in set(_REJECTION.values()):
+                    reason='unclassified-value'
+                print(f'Gradient worker diagnostic: {reason}.',flush=True)
+                raise
             used_pids.update(row[4] for row in r)
             mapped=time.monotonic_ns()
             assert [row[0] for row in r]==list(range(32))
