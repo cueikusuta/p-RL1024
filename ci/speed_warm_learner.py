@@ -27,10 +27,13 @@ def gradient(job):
     for j,(p,(x,y)) in enumerate(zip(model.parameters(),spans,strict=True)):
         active[i,j]=p.grad is not None
         if p.grad is not None:flat[i,x:y].copy_(p.grad.reshape(-1))
-    return i,float(loss.detach()),ratio,((parsed-tick),(forward-parsed),(backward-forward),time.monotonic_ns()-backward)
+    return i,float(loss.detach()),ratio,((parsed-tick),(forward-parsed),(backward-forward),time.monotonic_ns()-backward),os.getpid()
 def train(root,where,broker,manifest,rows):
     src=Path(l.__file__).read_text()
     profile=[]
+    prod=os.environ.get("LEAGUE_PROD_CPU")=="4"
+    used_pids=set()
+    if prod: assert len(os.sched_getaffinity(0))>=4
     def rep(a,b):
         nonlocal src
         assert src.count(a)==1,a
@@ -60,7 +63,7 @@ def train(root,where,broker,manifest,rows):
             self.active=torch.empty(32,len(spans),dtype=torch.bool).share_memory_()
             for m in (model,target,magnet):m.share_memory()
             self.spawn=lambda n:mp.get_context('spawn').Pool(n,initializer=init,initargs=(model,target,magnet,self.flat,self.active,spans))
-            self.n=min(8,len(os.sched_getaffinity(0))) if getattr(broker,'vm_actors_done',True) else 2
+            self.n=4 if prod else (min(8,len(os.sched_getaffinity(0))) if getattr(broker,'vm_actors_done',True) else 2)
             self.pool=self.spawn(self.n)
         def step_gradients(self,rows):
             assert len(rows)==32 and all(not c for _,_,c in rows)
@@ -71,6 +74,7 @@ def train(root,where,broker,manifest,rows):
                 self.pool.close();self.pool.join()
                 self.n=min(8,len(os.sched_getaffinity(0)));self.pool=self.spawn(self.n)
             r=sorted(self.pool.map(gradient,t,chunksize=1))
+            used_pids.update(row[4] for row in r)
             mapped=time.monotonic_ns()
             assert [row[0] for row in r]==list(range(32))
             for i,flags in enumerate(self.active.tolist()):
@@ -97,4 +101,7 @@ def train(root,where,broker,manifest,rows):
                  original_draft=root/'original-draft.json',original_selection_js=root/'original-selection-js.json',max_steps=40)
     assert z['optimizer_updates_completed']==40 and len(profile)==40
     (where/'learner-profile.json').write_text(json.dumps(profile))
+    if prod:
+        assert len(used_pids)==4
+        (where/'learner-cpu.json').write_text(json.dumps({'parallel_workers':len(used_pids),'available_vcpus':len(os.sched_getaffinity(0))}))
     return z
