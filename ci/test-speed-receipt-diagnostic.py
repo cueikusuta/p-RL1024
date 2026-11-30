@@ -52,6 +52,10 @@ def produce(mutation=None):
                                  accepted=len(record['events']), omittedDraftCandidates=0)
         if i==0 and mutation:
             if mutation=='actor-value': record['events'][0]['predicted_value']=2
+            if mutation=='actor-policy-support': record['events'][4]['policy_pi']=[1.0,0.0]
+            if mutation=='actor-magnet-support': record['events'][4]['magnet_pi']=[1.0,0.0]
+            if mutation=='actor-behavior-mixture': record['events'][4]['behavior_prob']=0.7
+            if mutation=='actor-magnet-log': record['events'][4]['magnet_log_prob']=0.0
             if mutation=='audit-sequence': audit_rows[1]['sequence']=1
             if mutation=='audit-provenance': audit['matchId']='PRIVATE_MARKER'
         name=record['match_id']+'.json.gz'
@@ -111,7 +115,11 @@ class ReceiptDiagnostic(unittest.TestCase):
         self.assertNotIn('PRIVATE_MARKER',out)
         self.assertEqual(list((self.folder/'matches').iterdir()),[])
 
-    def test_real_actor_value_guard(self): self._rejects('actor-value','actor-probability-or-value','shared_league_contract.py')
+    def test_real_actor_value_guard(self): self._rejects('actor-value','actor-value','speed_profile_receive.py')
+    def test_actor_policy_support(self): self._rejects('actor-policy-support','actor-policy-support','speed_profile_receive.py')
+    def test_actor_magnet_support(self): self._rejects('actor-magnet-support','actor-magnet-support','speed_profile_receive.py')
+    def test_actor_behavior_mixture(self): self._rejects('actor-behavior-mixture','actor-behavior-mixture','speed_profile_receive.py')
+    def test_actor_magnet_log(self): self._rejects('actor-magnet-log','actor-magnet-log','speed_profile_receive.py')
     def test_real_audit_sequence_guard(self): self._rejects('audit-sequence','audit-sequence','pack_league_battle_audit.py')
     def test_real_audit_provenance_guard(self): self._rejects('audit-provenance','audit-provenance','pack_league_battle_audit.py')
 

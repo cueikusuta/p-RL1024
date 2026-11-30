@@ -1,6 +1,6 @@
 """Private scratch packet receiver; exact frozen validators, no eval of payload."""
 from pathlib import Path
-import hashlib,json,struct,zipfile,re,os,traceback
+import hashlib,json,struct,zipfile,re,os,traceback,math
 import orjson,zstandard
 from scripts.rnad import shared_league_contract as c
 from scripts.rnad import pack_league_battle_audit as a
@@ -38,6 +38,36 @@ def envelope(path,plan,limit_roles):
        return a,body
 def persist(path,data):
     with path.open('xb') as f:f.write(data)
+def _receipt_policy_predicate(event):
+    """Classify an already rejected event. These checks never admit a row."""
+    phase = event['phase']
+    n = len(event['phase_input'][{'draft': 'codes', 'selection': 'legal', 'battle': 'actions'}[phase]])
+    ix, behavior, pi, magnet, value, log_magnet = (
+        event[k] for k in ('action_index','behavior_prob','policy_pi','magnet_pi',
+                          'predicted_value','magnet_log_prob'))
+    finite = lambda x: type(x) in (int, float) and math.isfinite(x)
+    if type(ix) is not int or not 0 <= ix < n:
+        return 'actor-index'
+    if not isinstance(pi, list) or not isinstance(magnet,list) or not len(pi) == len(magnet) == n:
+        return 'actor-vector-shape'
+    for vector, name in ((pi, 'policy'), (magnet, 'magnet')):
+        if not all(finite(x) for x in vector):
+            return 'actor-'+name+'-nonfinite'
+        if not all(x > 0 for x in vector):
+            return 'actor-'+name+'-support'
+        if abs(sum(vector)-1) >= 1e-5:
+            return 'actor-'+name+'-mass'
+    if not finite(behavior) or not 0 < behavior <= 1:
+        return 'actor-behavior-range'
+    if abs(behavior - ((1-.02) * pi[ix] + .02/n)) >= 1e-6:
+        return 'actor-behavior-mixture'
+    if not finite(log_magnet) or abs(log_magnet - math.log(magnet[ix])) >= 1e-5:
+        return 'actor-magnet-log'
+    if not finite(value) or abs(value) > 1.00001:
+        return 'actor-value'
+    return None
+
+
 def _verify_packet(task,p,man,plan,receipt,packed,where):
     receipt=orjson.loads(receipt)
     assert receipt['schema']=='g423-portable-receipt-v1' and receipt['task']==task
@@ -60,7 +90,15 @@ def _verify_packet(task,p,man,plan,receipt,packed,where):
     env={k:man[k] for k in ('generation','policy_id','main_sha256','magnet_sha256','source_sha','engine_sha')}
     env.update(schema=c.ACTOR_SCHEMA,actor_id=p['actor'],manifest_sha256=plan['manifestSHA'],
                  role=role,opponent_id=opp['id'],opponent_sha256=opp['sha256'],matches=matches)
-    ids=actor_subset(man,env)
+    try:
+        ids=actor_subset(man,env)
+    except ValueError as exc:
+        if str(exc) == 'Illegal Actor behavior/magnet probability/value':
+            detail = next((detail for match in matches for event in match['events']
+                           if (detail := _receipt_policy_predicate(event))), None)
+            if detail in _ACTOR_POLICY_REJECTIONS:
+                raise ValueError(detail) from exc
+        raise
     proofs={}
     for (name,_,value,m,accepted_sha),(_,_,audit_data,audit,audit_sha) in zip(decoded[::2],decoded[1::2],strict=True):
         assert name.removesuffix('.json.gz')==m['match_id'] in ids
@@ -101,6 +139,7 @@ _PACKET_REJECTIONS = {
     'Different accepted action or policy support': 'audit-action-policy',
     'Different retained draft support': 'audit-draft-policy',
 }
+_ACTOR_POLICY_REJECTIONS = frozenset(["actor-index","actor-vector-shape","actor-policy-nonfinite","actor-policy-support","actor-policy-mass","actor-magnet-nonfinite","actor-magnet-support","actor-magnet-mass","actor-behavior-range","actor-behavior-mixture","actor-magnet-log","actor-value"])
 _PACKET_FRAME_FILES = ('speed_profile_receive.py','shared_league_contract.py','pack_league_battle_audit.py')
 
 
@@ -108,7 +147,8 @@ def verify_packet(task,p,man,plan,receipt,packed,where):
     try:
         return _verify_packet(task,p,man,plan,receipt,packed,where)
     except ValueError as exc:
-        label = _PACKET_REJECTIONS.get(str(exc), 'unclassified-value')
+        reason = str(exc)
+        label = reason if reason in _ACTOR_POLICY_REJECTIONS else _PACKET_REJECTIONS.get(reason, 'unclassified-value')
         frames = [
             '%s:%d' % (Path(frame.filename).name, frame.lineno)
             for frame in traceback.extract_tb(exc.__traceback__)
