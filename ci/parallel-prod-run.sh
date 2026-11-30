@@ -100,6 +100,9 @@ cd "$safe/work/engine"
 
 role="${LEAGUE_SPEED_ROLE:?}"
 [[ "$role" == actor || "$role" == learner ]]
+if [[ "$role" == actor ]]; then
+  python "$here/install-league-actor-magnet.py" "$safe/work/vm-portable-engine"
+fi
 first_generation="$g"
 boot="$safe/work/bootstrap-g$g"
 ledger="$safe/ledger"

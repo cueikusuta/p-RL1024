@@ -29,6 +29,35 @@ def replay_policy(logits):
     return ordinary
 
 
+def replay_magnet(logits):
+    probabilities = replay_policy(logits)
+    if probabilities.dtype == torch.float64 and torch.any(probabilities == 0):
+        # Binary64's least positive number; match the Actor roundtrip.
+        probabilities = probabilities.masked_fill(probabilities == 0, float.fromhex('0x0.0000000000001p-1022'))
+    return probabilities
+
+
+def stable_logratio(pi, magnet):
+    ordinary = torch.log(pi / magnet)
+    if torch.isfinite(ordinary).all():
+        return ordinary
+    # Dividing by a positive subnormal may overflow before the logarithm.
+    # Preserve all ordinary entries bit-for-bit; no division on the fallback.
+    return torch.where(torch.isfinite(ordinary), ordinary,
+                       torch.log(pi) - torch.log(magnet))
+
+
+def _targets_with_stable_logratio(original):
+    src = inspect.getsource(original)
+    old = 'logratio = torch.log(pi/magnet)'
+    if src.count(old) != 1:
+        raise RuntimeError("Pinned R-NaD ratio expression changed")
+    scope = dict(original.__globals__, league_stable_logratio=stable_logratio)
+    exec(compile(src.replace(old, 'logratio = league_stable_logratio(pi, magnet)'),
+                 original.__code__.co_filename, 'exec'), scope)
+    return scope[original.__name__]
+
+
 def _rejection_field(row):
     pi = row["pi"].detach().flatten().to(dtype=torch.float64)
     magnet = row["magnet"].detach().flatten().to(dtype=torch.float64)
@@ -81,7 +110,7 @@ def install(learner):
         ('torch.tensor(row["magnet_pi"], dtype=torch.float32)',
          'league_logged_policy(row["magnet_pi"])', 2),
         ('torch.softmax(t, -1), torch.softmax(m, -1)',
-         'league_replay_policy(t), league_replay_policy(m)', 1),
+         'league_replay_policy(t), league_replay_magnet(m)', 1),
         ('rnad_targets(terms, eta=ETA, rho_bar=1.0, c_bar=1.0)',
          'league_checked_targets(terms, train_seats, eta=ETA, rho_bar=1.0, c_bar=1.0)', 1),
     )
@@ -89,12 +118,13 @@ def install(learner):
         if source.count(old) != expected:
             raise RuntimeError("Pinned learner probability expressions changed")
         source = source.replace(old, new)
-    original_targets = learner.rnad_targets
+    original_targets = _targets_with_stable_logratio(learner.rnad_targets)
 
     def checked_targets(terms, train_seats, **kwargs):
         return _targets_with_diagnostics(original_targets, terms, train_seats, **kwargs)
 
     scope = dict(vars(learner), league_logged_policy=logged_policy,
-                 league_replay_policy=replay_policy, league_checked_targets=checked_targets)
+                 league_replay_policy=replay_policy, league_replay_magnet=replay_magnet,
+                 league_checked_targets=checked_targets)
     exec(compile(source, original.__code__.co_filename, 'exec'), scope)
     learner._match_loss = scope['_match_loss']
