@@ -32,6 +32,8 @@ await_both() {
   if (( code != 0 )); then
     printf 'Parallel process diagnostic: %s exit %d at G%d.\n' "$failed" "$code" "$g" >&4
     grep -E '^(Relay diagnostic: [A-Za-z]+ HTTP [0-9]+ line [0-9]+|Speed controller diagnostic: [A-Za-z]+( [a-zA-Z0-9_-]+\.py:[0-9]+){1,6}|Gradient worker diagnostic: [a-z-]+\.( [a-zA-Z0-9_-]+\.py:[0-9]+){0,5})$' "$safe/private.log" >&4 || true
+    # Export only known labels and source frames. Keep raw worker output private.
+    grep -E '^(Packet verifier diagnostic: (actor-probability-or-value|battle-tensor|draft-tensor|selection-tensor|timeline|phase-coverage|seat-count|phase-or-seat|phase-input|payoff|terminal-payoff|match-metadata|audit-provenance|audit-coverage|audit-sequence|audit-actions|audit-rounds|audit-round-start|audit-round-end|audit-score|audit-action-policy|audit-draft-policy|unclassified-value)\.( (speed_profile_receive|shared_league_contract|pack_league_battle_audit)\.py:[1-9][0-9]*){0,5}|Gradient worker diagnostic: policy-boundary:(replay|receipt):(shape|index|behavior|policy-nonfinite|magnet-nonfinite|policy-support|magnet-support|policy-mass|magnet-mass)\.( (speed_warm_learner|shared_league_learner|two_player|integrated_policy_v1)\.py:[1-9][0-9]*){0,5})$' "$safe/private.log" >&4 || true
     return "$code"
   fi
   relay_pid=''; sim_pid=''
