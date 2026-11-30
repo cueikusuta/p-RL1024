@@ -31,11 +31,22 @@ _REJECTION={
     'Invalid nonfinite NeuRD logits/Q':'neurd-nonfinite',
 }
 
+def _safe_rejection(reason):
+    if reason in _REJECTION.values():
+        return reason
+    if isinstance(reason, str) and reason.startswith('policy-boundary:'):
+        from league_probability_precision import DIAGNOSTIC_FIELDS
+        fields = reason.split(':')
+        if len(fields)==3 and fields[1] in ('replay','receipt') and fields[2] in DIAGNOSTIC_FIELDS:
+            return reason
+    return 'unclassified-value'
+
+
 def gradient(job):
     try:
         return _gradient(job)
     except ValueError as exc:
-        key=_REJECTION.get(str(exc),'unclassified-value')
+        key=_safe_rejection(_REJECTION.get(str(exc),str(exc)))
         frames=tuple((Path(t.filename).name,t.lineno) for t in traceback.extract_tb(exc.__traceback__)
                      if Path(t.filename).name in _GRADIENT_FRAME_FILES)[-5:]
         raise GradientRejected(key,frames) from None
@@ -106,8 +117,7 @@ def train(root,where,broker,manifest,rows):
                 r=sorted(self.pool.map(gradient,t,chunksize=1))
             except GradientRejected as exc:
                 reason,frames=exc.args
-                if reason not in set(_REJECTION.values()):
-                    reason='unclassified-value'
+                reason=_safe_rejection(reason)
                 safe_frames=['%s:%d' % (name,line) for name,line in frames
                              if name in _GRADIENT_FRAME_FILES and type(line) is int and line>0]
                 print(f'Gradient worker diagnostic: {reason}.'+
