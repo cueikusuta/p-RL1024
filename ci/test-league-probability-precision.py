@@ -72,7 +72,7 @@ class ProbabilityPrecisionTests(unittest.TestCase):
             ('replay:shape', case(good, good[:1]), (0,)),
             ('receipt:behavior', {**case(good, good), 'behavior_prob': 2.}, (1,)),
             ('replay:index', {**case(good, good), 'action_index': 9}, (0,)),
-            ('replay:policy-support', case(replay_policy(torch.tensor([0.,-1000.])), good), (0,)),
+            ('replay:policy-support', case(torch.tensor([1.,0.], dtype=torch.float64), good), (0,)),
             ('receipt:magnet-nonfinite', case(good, torch.tensor([float('nan'),.4])), (1,)),
             ('replay:policy-mass', case(torch.tensor([.3,.1]), good), (0,)),
         )

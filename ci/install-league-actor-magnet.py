@@ -16,8 +16,8 @@ def install(root):
     if original.count(old) != 1 or target.exists():
         raise RuntimeError('Pinned Actor magnet softmax boundary changed')
     target.write_bytes(Path(__file__).with_name('league-actor-magnet.mjs').read_bytes())
-    replaced = original.replace(old, 'const raw=softmax(logits),mp=preserveMagnetSupport(softmax(ref));')
-    source.write_text("import {preserveMagnetSupport} from './league-actor-magnet.mjs';\n"+replaced,
+    replaced = original.replace(old, 'const raw=preserveLegalSupport(softmax(logits)),mp=preserveLegalSupport(softmax(ref));')
+    source.write_text("import {preserveLegalSupport} from './league-actor-magnet.mjs';\n"+replaced,
                       encoding='utf-8')
 
 

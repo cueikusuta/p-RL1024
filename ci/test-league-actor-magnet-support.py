@@ -19,13 +19,13 @@ class MagnetSupport(unittest.TestCase):
         script = """
 import assert from 'node:assert/strict';
 import {softmaxRnad} from './scripts/rnad/infer.mjs';
-import {preserveMagnetSupport} from %s;
+import {preserveLegalSupport} from %s;
 const ordinary=softmaxRnad([0,-1,-74]);
-assert.equal(ordinary,preserveMagnetSupport(ordinary));
-const raw=softmaxRnad([0,-1000]), mp=preserveMagnetSupport(raw);
+assert.equal(ordinary,preserveLegalSupport(ordinary));
+const raw=softmaxRnad([0,-1000]), mp=preserveLegalSupport(raw);
 assert.deepEqual(raw,[1,0]); assert.deepEqual(mp,[1,Number.MIN_VALUE]);
-const invalid=[NaN,0]; assert.equal(invalid,preserveMagnetSupport(invalid));
-const negative=[1,-1,0]; assert.equal(negative,preserveMagnetSupport(negative));
+const invalid=[NaN,0]; assert.equal(invalid,preserveLegalSupport(invalid));
+const negative=[1,-1,0]; assert.equal(negative,preserveLegalSupport(negative));
 console.log(JSON.stringify({raw,mp,taken:Math.log(mp[0])}));
 """ % json.dumps(module)
         out=orjson.loads(subprocess.check_output(['node','--input-type=module','-e',script]))
@@ -37,18 +37,45 @@ console.log(JSON.stringify({raw,mp,taken:Math.log(mp[0])}));
             _verify_events(row)
         accepted.update(magnet_pi=out['mp'])
         _verify_events(row)
-        self.assertEqual(out['mp'],precision.replay_magnet(torch.tensor([0.,-1000.])).tolist())
+        self.assertEqual(out['mp'],precision.replay_policy(torch.tensor([0.,-1000.])).tolist())
 
     def test_representation_at_limit_without_weakening_positive_guard(self):
         a=torch.tensor([0.,-1000.])
-        self.assertEqual(precision.replay_policy(a).tolist(),[1.,0.])
-        adjusted=precision.replay_magnet(a)
+        self.assertEqual(torch.softmax(a,-1,dtype=torch.float64).tolist(),[1.,0.])
+        adjusted=precision.replay_policy(a)
         self.assertTrue(torch.all(adjusted>0))
         self.assertEqual(float(adjusted.sum()),1.)
-        invalid=precision.replay_magnet(torch.tensor([float('nan'),0.]))
+        invalid=precision.replay_policy(torch.tensor([float('nan'),0.]))
         self.assertTrue(torch.isnan(invalid).any())
-        moderate=torch.tensor([0.,-91.])
-        self.assertTrue(torch.equal(precision.replay_magnet(moderate),precision.replay_policy(moderate)))
+        moderate=torch.tensor([0.,-150.])
+        self.assertTrue(torch.equal(precision.replay_policy(moderate),torch.softmax(moderate,-1,dtype=torch.float64)))
+
+    def test_actor_sampling_mixture_unchanged_when_policy_support_is_preserved(self):
+        module=Path(__file__).with_name('league-actor-magnet.mjs').resolve().as_uri()
+        script = """
+import assert from 'node:assert/strict';
+import {softmaxRnad} from './scripts/rnad/infer.mjs';
+import {preserveLegalSupport} from %s;
+for (let n=2;n<=100;n++) {
+  const logits=Array.from({length:n}, (_,i)=>i%%3===0 ? -1000-i : -i/10);
+  const raw=softmaxRnad(logits), fixed=preserveLegalSupport(raw);
+  const explore=p=>p.map(x=>(1-.02)*x+.02/n);
+  assert.deepEqual(explore(raw),explore(fixed));
+  assert.ok(fixed.every(p=>p>0));
+}
+const raw=softmaxRnad([0,-1000]), fixed=preserveLegalSupport(raw);
+console.log(JSON.stringify({raw,fixed,behavior:(1-.02)*fixed[0]+.02/2}));
+""" % json.dumps(module)
+        out=orjson.loads(subprocess.check_output(['node','--input-type=module','-e',script]))
+        accepted=event(0,'battle',terminal=True)
+        history=[event(0,'draft'),event(1,'draft'),event(0,'selection'),event(1,'selection'),accepted]
+        row=dict(events=history,rounds=1,winner=0,action_counts=[1,0])
+        accepted.update(policy_pi=out['raw'],behavior_prob=out['behavior'])
+        with self.assertRaisesRegex(ValueError,'Illegal Actor behavior'):
+            _verify_events(row)
+        accepted.update(policy_pi=out['fixed'])
+        _verify_events(row)
+        self.assertEqual(out['fixed'],precision.replay_policy(torch.tensor([0.,-1000.])).tolist())
 
     def test_rnad_overflows_division_only_in_extreme_case(self):
         smallest=float.fromhex('0x0.0000000000001p-1022')

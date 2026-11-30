@@ -24,17 +24,13 @@ def logged_policy(values):
 
 def replay_policy(logits):
     ordinary = torch.softmax(logits, -1)
-    if torch.any(ordinary == 0):
-        return _widened_if_positive(torch.softmax(logits, -1, dtype=torch.float64))
-    return ordinary
-
-
-def replay_magnet(logits):
-    probabilities = replay_policy(logits)
-    if probabilities.dtype == torch.float64 and torch.any(probabilities == 0):
+    if not torch.any(ordinary == 0):
+        return ordinary
+    widened = torch.softmax(logits, -1, dtype=torch.float64)
+    if torch.any(widened == 0) and torch.isfinite(logits).all():
         # Binary64's least positive number; match the Actor roundtrip.
-        probabilities = probabilities.masked_fill(probabilities == 0, float.fromhex('0x0.0000000000001p-1022'))
-    return probabilities
+        widened = widened.masked_fill(widened == 0, float.fromhex('0x0.0000000000001p-1022'))
+    return _widened_if_positive(widened)
 
 
 def stable_logratio(pi, magnet):
@@ -110,7 +106,7 @@ def install(learner):
         ('torch.tensor(row["magnet_pi"], dtype=torch.float32)',
          'league_logged_policy(row["magnet_pi"])', 2),
         ('torch.softmax(t, -1), torch.softmax(m, -1)',
-         'league_replay_policy(t), league_replay_magnet(m)', 1),
+         'league_replay_policy(t), league_replay_policy(m)', 1),
         ('rnad_targets(terms, eta=ETA, rho_bar=1.0, c_bar=1.0)',
          'league_checked_targets(terms, train_seats, eta=ETA, rho_bar=1.0, c_bar=1.0)', 1),
     )
@@ -124,7 +120,7 @@ def install(learner):
         return _targets_with_diagnostics(original_targets, terms, train_seats, **kwargs)
 
     scope = dict(vars(learner), league_logged_policy=logged_policy,
-                 league_replay_policy=replay_policy, league_replay_magnet=replay_magnet,
+                 league_replay_policy=replay_policy,
                  league_checked_targets=checked_targets)
     exec(compile(source, original.__code__.co_filename, 'exec'), scope)
     learner._match_loss = scope['_match_loss']
