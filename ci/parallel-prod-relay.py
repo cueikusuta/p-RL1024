@@ -44,7 +44,7 @@ def request(method, url, *, auth=True, accept='application/vnd.github+json', dat
     req = urllib.request.Request(url, headers=headers, method=method, data=data)
     return OPENER.open(req, timeout=timeout)
 
-def bounded_read(read, deadline=None):
+def bounded_read(read, deadline=None, *, listed_asset=False):
     """Only retry idempotent reads, within the existing transport budget."""
     if deadline is None:
         deadline=time.monotonic()+65
@@ -58,7 +58,7 @@ def bounded_read(read, deadline=None):
             retry=exc.headers.get('Retry-After')
             if exc.code in (403,429) and retry and retry.isdecimal():
                 retry_delay=max(retry_delay,int(retry))
-            elif exc.code in (502,503,504):
+            elif exc.code in (502,503,504) or (listed_asset and exc.code==404):
                 if retry:
                     if not retry.isdecimal(): raise
                     retry_delay=max(retry_delay,int(retry))
@@ -200,7 +200,7 @@ def ready_draft():
     assert json.loads(body)=={'run':RUN,'draft':r['id'],'private':True}
     return r
 
-def read_binary(path, *, deadline=None):
+def read_binary(path, *, deadline=None, listed_asset=False):
     def read(timeout):
         try:
             with request('GET',API+path,accept='application/octet-stream',timeout=timeout) as res:
@@ -213,7 +213,16 @@ def read_binary(path, *, deadline=None):
             assert p.scheme=='https' and p.netloc in ('release-assets.githubusercontent.com','objects.githubusercontent.com')
             with request('GET',url,auth=False,accept='application/octet-stream',timeout=timeout) as res:
                 return res.read(SIZE+1)
-    return bounded_read(read,deadline)
+    return bounded_read(read,deadline,listed_asset=listed_asset)
+
+
+def uncertain_resume_write(exc):
+    if isinstance(exc,urllib.error.HTTPError):
+        return exc.code in (500,502,503,504)
+    if isinstance(exc,urllib.error.URLError):
+        exc=exc.reason
+    return isinstance(exc,(TimeoutError,ConnectionResetError,ConnectionAbortedError,
+                           http.client.IncompleteRead,http.client.RemoteDisconnected,json.JSONDecodeError))
 
 
 def store_resume(archive,pin):
@@ -222,13 +231,37 @@ def store_resume(archive,pin):
     data=archive.read_bytes()
     assert 0<len(data)<=35*1024**2
     h=hashlib.sha256(data).hexdigest()
-    url=f"{UPLOAD}/releases/{r['id']}/assets?"+urllib.parse.urlencode({'name':'resume-checkpoint.tar.gz'})
-    with request('POST',url,data=data,content_type='application/octet-stream') as res:
-        a=json.load(res)
-    assert a['state']=='uploaded' and a['name']=='resume-checkpoint.tar.gz' and a['size']==len(data) and a['digest']=='sha256:'+h
+    name='resume-checkpoint.tar.gz'
+    url=f"{UPLOAD}/releases/{r['id']}/assets?"+urllib.parse.urlencode({'name':name})
+    deadline=time.monotonic()+75
+    reconciled=False
+    try:
+        with request('POST',url,data=data,content_type='application/octet-stream') as res:
+            a=json.load(res)
+    except Exception as exc:
+        if not uncertain_resume_write(exc):
+            raise
+        # A lost POST response is not permission to upload again. Reconcile
+        # against this exact private draft, then check the same bytes as usual.
+        def find_uploaded():
+            assets=obj('GET',f"/releases/{r['id']}/assets?per_page=100",deadline=deadline)
+            matches=[asset for asset in assets if asset['name']==name]
+            assert len(matches)<=1
+            if matches and matches[0]['state']=='uploaded':
+                return matches[0]
+            return None
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            raise
+        a=wait_for(find_uploaded,seconds=remaining)
+        reconciled=True
+    assert a['state']=='uploaded' and a['name']==name and a['size']==len(data) and a['digest']=='sha256:'+h
     assert type(a['id']) is int and a['id']>0
-    assert hashlib.sha256(read_binary(f"/releases/assets/{a['id']}")).hexdigest()==h
+    body=read_binary(f"/releases/assets/{a['id']}",deadline=deadline,listed_asset=True)
+    assert len(body)==len(data) and hashlib.sha256(body).hexdigest()==h
     with pin.open('x') as f: json.dump({'release_asset':{'id':a['id'],'release_id':r['id'],'size':len(data),'sha256':h}},f)
+    if reconciled:
+        print('Verified existing run-scoped resume asset after uncertain upload response.',flush=True)
 
 def cleanup():
     r=lookup()

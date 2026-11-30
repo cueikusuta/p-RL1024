@@ -177,7 +177,12 @@ CPU
     mkdir "$tmp"
     archive="$safe/bridge-$round.tar.gz"
     tar -czf "$archive" -C "$safe/work" "bootstrap-g$((g+1))"
-    env HANDOFF_TOKEN="$token" python "$here/parallel-prod-relay.py" store-resume "$archive" "$tmp/boot-release.json"
+    if ! env HANDOFF_TOKEN="$token" python "$here/parallel-prod-relay.py" store-resume "$archive" "$tmp/boot-release.json" >"$safe/resume-diagnostic" 2>&1; then
+      grep -E '^Relay diagnostic: [A-Za-z]+ HTTP [0-9]+ line [0-9]+$' "$safe/resume-diagnostic" >&4 || true
+      printf 'Run-scoped resume checkpoint transfer failed at G%s.\n' "$((g+1))" >&4
+      exit 1
+    fi
+    grep -Fx "Verified existing run-scoped resume asset after uncertain upload response." "$safe/resume-diagnostic" >&3 || true
     rm "$archive"
     git init -q "$tmp"
     git -C "$tmp" add -- boot-release.json
