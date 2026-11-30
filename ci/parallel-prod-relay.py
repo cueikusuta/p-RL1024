@@ -155,8 +155,15 @@ def wait_verified(round_no):
     deadline=time.monotonic()+420
     delay=4.0
     while time.monotonic()<deadline:
-        p=subprocess.run(['git','ls-remote','--exit-code','--heads','https://github.com/'+REPO+'.git',ref],
-                         env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,check=False)
+        try:
+            p=subprocess.run(['git','ls-remote','--exit-code','--heads','https://github.com/'+REPO+'.git',ref],
+                             env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                             timeout=min(15,max(0.001,deadline-time.monotonic())),check=False)
+        except subprocess.TimeoutExpired:
+            # An individual exact-ref probe is an idempotent read. Keep the absolute gate budget.
+            time.sleep(min(delay,max(0,deadline-time.monotonic())))
+            delay=min(delay*2,20)
+            continue
         if p.returncode==0:
             assert re.fullmatch(rb'[0-9a-f]{40}\t'+re.escape(ref.encode())+rb'\n?',p.stdout)
             return
@@ -181,7 +188,14 @@ def ready_draft():
     if not markers: return None
     a=markers[0]
     assert type(a['id']) is int and a['id']>0 and a['size']<512
-    body=read_binary(f"/releases/assets/{a['id']}")
+    try:
+        body=read_binary(f"/releases/assets/{a['id']}")
+    except urllib.error.HTTPError as exc:
+        if exc.code!=404:
+            raise
+        # A just-listed readiness asset can be temporarily unavailable over the separate
+        # download endpoint. Poll only; do not accept readiness without its actual bytes.
+        return None
     assert len(body)==a['size'] and a['digest']=='sha256:'+hashlib.sha256(body).hexdigest()
     assert json.loads(body)=={'run':RUN,'draft':r['id'],'private':True}
     return r

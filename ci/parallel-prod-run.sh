@@ -108,7 +108,12 @@ for ((round=1; round<=rounds; round++)); do
   phase=gate
   if (( round > 1 )); then
     export LEAGUE_WARM_ROUND="$round"
-    env HANDOFF_TOKEN="$token" python -u "$here/parallel-prod-relay.py" gate
+    env HANDOFF_TOKEN="$token" python -u "$here/parallel-prod-relay.py" gate 2>"$safe/gate-diagnostic" || {
+      code=$?
+      printf 'Parallel gate diagnostic: exit %d before G%d.\n' "$code" "$g" >&4
+      grep -E '^Relay diagnostic: [A-Za-z]+ HTTP [0-9]+ line [0-9]+$' "$safe/gate-diagnostic" >&4 || true
+      exit "$code"
+    }
     if [[ "$role" == actor ]]; then
       phase=resume
       prev="$safe/resume-$((round-1))"
