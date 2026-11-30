@@ -1,3 +1,4 @@
+import socket
 import unittest,os,sys,importlib.util,io,hashlib,tarfile,json,http.client,urllib.error
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -103,4 +104,70 @@ class Test(unittest.TestCase):
                       self.assertTrue(all(c.args[0]=='GET' for c in transport.mock_calls))
                       self.assertTrue(all(c.kwargs.get('auth') is False
                                           for c in transport.mock_calls if c.args[1]==url))
+  def test_temporary_dns_recovery_for_read_and_proven_unsent_write(self):
+    temporary=urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN,'test'))
+    with patch.object(m,'request',side_effect=[temporary,R(b'{}')]) as transport:
+      self.assertEqual(m.obj('GET','/test'),{})
+      self.assertEqual([c.args[0] for c in transport.call_args_list],['GET','GET'])
+    data=b'wave'
+    asset={'name':'s4-w0.tar','state':'uploaded','size':len(data),
+           'digest':'sha256:'+hashlib.sha256(data).hexdigest(),'id':7}
+    with patch.object(m,'request',side_effect=[temporary,R(json.dumps(asset).encode())]) as transport:
+      m.send_wave(1,'s4-w0.tar',data)
+      self.assertEqual([c.args[0] for c in transport.call_args_list],['POST','POST'])
+    with patch.object(m,'request',side_effect=temporary) as transport:
+      with self.assertRaises(urllib.error.URLError):m.send_wave(1,'s4-w0.tar',data)
+      self.assertEqual(transport.call_count,3)
+    permanent=urllib.error.URLError(socket.gaierror(socket.EAI_NONAME,'test'))
+    with patch.object(m,'request',side_effect=permanent) as transport:
+      with self.assertRaises(urllib.error.URLError):m.send_wave(1,'s4-w0.tar',data)
+      self.assertEqual(transport.call_count,1)
+
+  def test_lost_wave_post_response_uses_only_exact_readback(self):
+    data=b'wave'
+    asset={'name':'s4-w1.tar','state':'uploaded','size':len(data),
+           'digest':'sha256:'+hashlib.sha256(data).hexdigest(),'id':7}
+    for result,payload,accept in [([asset],data,True),([asset],b'oops',False),
+                                  ([asset,asset],data,False),
+                                  ([dict(asset,digest='sha256:'+'0'*64)],data,False)]:
+      with self.subTest(result=result,payload=payload):
+        ambiguous=urllib.error.URLError(ConnectionResetError('test'))
+        with patch.object(m,'request',side_effect=[ambiguous,R(json.dumps(result).encode()),R(payload)]) as transport:
+          if accept:m.send_wave(1,'s4-w1.tar',data)
+          else:
+            with self.assertRaises(AssertionError):m.send_wave(1,'s4-w1.tar',data)
+          verbs=[c.args[0] for c in transport.call_args_list]
+          self.assertEqual(verbs.count('POST'),1)
+          self.assertEqual(verbs[1],'GET')
+          self.assertTrue(transport.call_args_list[1].args[1].endswith('/releases/1/assets?per_page=100'))
+    with patch.object(m,'request',side_effect=[TimeoutError(),R(b'[]')]) as transport:
+      def one_poll(fn,**_):
+        self.assertIsNone(fn());raise TimeoutError('expired')
+      with patch.object(m,'wait_for',side_effect=one_poll):
+        with self.assertRaises(TimeoutError):m.send_wave(1,'s4-w1.tar',data)
+      self.assertEqual([c.args[0] for c in transport.call_args_list],['POST','GET'])
+
+  def test_upload_keeps_wave_names_and_bytes_with_uncertain_response(self):
+    with TemporaryDirectory() as d:
+      folder=Path(d); packets=folder/'packets'; packets.mkdir()
+      (packets/'packet.zst').write_bytes(b'synthetic compressed bytes')
+      (packets/'packet.json').write_text('{}')
+      release={'id':1,'upload_url':m.UPLOAD+'/releases/1/assets{?name,label}'}
+      sent=[]
+      actions=[]
+      def transport(method,url,**options):
+        actions.append(method)
+        if method=='POST':
+          sent.append(options['data']);raise urllib.error.URLError(ConnectionResetError('test'))
+        if url.endswith('/releases/assets/7'):return R(sent[0])
+        assert url.endswith('/releases/1/assets?per_page=100')
+        return R(json.dumps([{'name':'s4-w0.tar','state':'uploaded','size':len(sent[0]),
+                'digest':'sha256:'+hashlib.sha256(sent[0]).hexdigest(),'id':7}]).encode())
+      with patch.object(m,'ready_draft',return_value=release),patch.object(m,'groups',return_value={'s4-w0.tar':['packet']}),patch.object(m,'request',side_effect=transport):
+        m.upload(folder,None,4)
+      self.assertEqual(actions,['POST','GET','GET'])
+      with tarfile.open(fileobj=io.BytesIO(sent[0]),mode='r:') as t:
+        self.assertEqual(t.getnames(),['packet.zst','packet.json'])
+        self.assertEqual(t.extractfile('packet.json').read(),b'{}')
+
 if __name__=='__main__':unittest.main(verbosity=2)

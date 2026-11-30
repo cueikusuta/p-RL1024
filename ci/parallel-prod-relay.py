@@ -1,11 +1,13 @@
 """Run-scoped private relay for distributed production."""
 import concurrent.futures
+import errno
 import base64
 import hashlib
 import http.client
 import json
 import os
 import re
+import socket
 import sys
 import time
 import subprocess
@@ -44,6 +46,13 @@ def request(method, url, *, auth=True, accept='application/vnd.github+json', dat
     req = urllib.request.Request(url, headers=headers, method=method, data=data)
     return OPENER.open(req, timeout=timeout)
 
+def preconnect_dns_failure(exc):
+    # getaddrinfo EAI_AGAIN cannot have submitted an HTTP request. Do not
+    # infer that from the URLError wrapper or from a timeout/reset alone.
+    return (isinstance(exc,urllib.error.URLError) and
+            isinstance(exc.reason,socket.gaierror) and exc.reason.errno==socket.EAI_AGAIN)
+
+
 def bounded_read(read, deadline=None, *, listed_asset=False):
     """Only retry idempotent reads, within the existing transport budget."""
     if deadline is None:
@@ -65,7 +74,10 @@ def bounded_read(read, deadline=None, *, listed_asset=False):
             else: raise
             if attempt==2: raise
         except urllib.error.URLError as exc:
-            if not isinstance(exc.reason,(TimeoutError,ConnectionResetError,ConnectionAbortedError)):
+            if not (preconnect_dns_failure(exc) or
+                    isinstance(exc.reason,(TimeoutError,ConnectionResetError,ConnectionAbortedError)) or
+                    getattr(exc.reason,'errno',None) in
+                        (errno.ECONNREFUSED,errno.ENETUNREACH,errno.EHOSTUNREACH)):
                 raise
             if attempt==2: raise
         except (TimeoutError,ConnectionResetError,ConnectionAbortedError,http.client.IncompleteRead,http.client.RemoteDisconnected):
@@ -216,7 +228,7 @@ def read_binary(path, *, deadline=None, listed_asset=False):
     return bounded_read(read,deadline,listed_asset=listed_asset)
 
 
-def uncertain_resume_write(exc):
+def uncertain_asset_write(exc):
     if isinstance(exc,urllib.error.HTTPError):
         return exc.code in (500,502,503,504)
     if isinstance(exc,urllib.error.URLError):
@@ -239,7 +251,7 @@ def store_resume(archive,pin):
         with request('POST',url,data=data,content_type='application/octet-stream') as res:
             a=json.load(res)
     except Exception as exc:
-        if not uncertain_resume_write(exc):
+        if not uncertain_asset_write(exc):
             raise
         # A lost POST response is not permission to upload again. Reconcile
         # against this exact private draft, then check the same bytes as usual.
@@ -286,6 +298,55 @@ import tarfile
 def groups(plan):
     return wave_layout(json.loads(plan.read_bytes()),SHARDS)
 
+def send_wave(release_id,name,data):
+    """Commit a single named wave, proving any ambiguous write by readback."""
+    assert type(release_id) is int and release_id>0
+    assert re.fullmatch(r's[0-9]+-w[0-9]+[.]tar',name)
+    assert 0<len(data)<=SIZE
+    url=f"{UPLOAD}/releases/{release_id}/assets?"+urllib.parse.urlencode({'name':name})
+    assets_path=f"/releases/{release_id}/assets?per_page=100"
+    digest='sha256:'+hashlib.sha256(data).hexdigest()
+    deadline=time.monotonic()+65
+    for attempt in range(3):
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            raise TimeoutError('wave upload budget')
+        try:
+            with request('POST',url,data=data,content_type='application/octet-stream',
+                         timeout=min(30,remaining)) as res:
+                asset=json.load(res)
+            reconciled=False
+            break
+        except Exception as exc:
+            # This is a fresh resolution attempt only, never resending an
+            # upload which might have reached the server.
+            if preconnect_dns_failure(exc):
+                if attempt==2 or time.monotonic()+2**attempt>=deadline:
+                    raise
+                time.sleep(2**attempt)
+                continue
+            if not uncertain_asset_write(exc):
+                raise
+            def find_verified_wave():
+                assets=obj('GET',assets_path,deadline=deadline)
+                matches=[a for a in assets if a['name']==name]
+                assert len(matches)<=1
+                if matches and matches[0]['state']=='uploaded':
+                    return matches[0]
+                return None
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                raise
+            asset=wait_for(find_verified_wave,seconds=remaining)
+            reconciled=True
+            break
+    assert asset['name']==name and asset['state']=='uploaded' and asset['size']==len(data)
+    assert asset['digest']==digest and type(asset['id']) is int and asset['id']>0
+    if reconciled:
+        body=read_binary(f"/releases/assets/{asset['id']}",deadline=deadline,listed_asset=True)
+        assert len(body)==len(data) and hashlib.sha256(body).hexdigest()==digest[7:]
+
+
 def upload(directory,plan,shard):
     assert 0<=shard<SHARDS
     r=wait_for(ready_draft)
@@ -303,12 +364,7 @@ def upload(directory,plan,shard):
                 info=tarfile.TarInfo(p.name);info.size=len(b);info.mode=0o600
                 tar.addfile(info,io.BytesIO(b))
         data=buf.getvalue()
-        assert 0<len(data)<=SIZE
-        url=f"{UPLOAD}/releases/{r['id']}/assets?"+urllib.parse.urlencode({'name':name})
-        with request('POST',url,data=data,content_type='application/octet-stream') as res:
-            asset=json.load(res)
-        assert asset['name']==name and asset['state']=='uploaded' and asset['size']==len(data)
-        assert asset['digest']=='sha256:'+hashlib.sha256(data).hexdigest()
+        send_wave(r['id'],name,data)
     print(f'Shard published three verified waves in {time.monotonic()-start:.3f}s.',flush=True)
 
 def receive(directory,plan):
