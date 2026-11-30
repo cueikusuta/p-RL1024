@@ -320,7 +320,8 @@ def receive(directory,plan):
     def fetch(asset):
         name=asset['name']
         assert type(asset['id']) is int and asset['id']>0 and 0<asset['size']<=SIZE
-        body=read_binary(f"/releases/assets/{asset['id']}",deadline=deadline)
+        # A listed, uploaded wave may briefly 404 at the separate download endpoint.
+        body=read_binary(f"/releases/assets/{asset['id']}",deadline=deadline,listed_asset=True)
         assert len(body)==asset['size'] and asset['digest']=='sha256:'+hashlib.sha256(body).hexdigest()
         names=[k+ext for k in g[name] for ext in ('.zst','.json')]
         with tarfile.open(fileobj=io.BytesIO(body),mode='r:') as t:

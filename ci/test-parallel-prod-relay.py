@@ -68,4 +68,39 @@ class Test(unittest.TestCase):
               self.assertFalse((folder/'work-result.json').exists())
               self.assertEqual(list((folder/'packets').iterdir()),[])
             self.assertEqual(transport.call_count,3)
+  def test_receive_retries_listed_wave_404_within_existing_budget(self):
+      wave='s0-w0.tar'; buf=io.BytesIO()
+      with tarfile.open(fileobj=buf,mode='w') as tar:
+          for name,data in [('item.zst',b'compressed'),('item.json',b'{}')]:
+              member=tarfile.TarInfo(name); member.size=len(data)
+              tar.addfile(member,io.BytesIO(data))
+      body=buf.getvalue()
+      asset={'id':2,'name':wave,'state':'uploaded','size':len(body),
+             'digest':'sha256:'+hashlib.sha256(body).hexdigest()}
+      url='https://release-assets.githubusercontent.com/object'
+      cases={
+          'api_lag':([err(404),R(body)],True),
+          'cdn_lag':([err(302,{'Location':url}),err(404),
+                      err(302,{'Location':url}),R(body)],True),
+          'permanent':([err(404),err(404),err(404)],False),
+      }
+      for name,(reads,complete) in cases.items():
+          with self.subTest(case=name), TemporaryDirectory() as location:
+              dst=Path(location)
+              with patch.object(m,'ready_draft',return_value={'id':1}),patch.object(m,'groups',return_value={wave:['item']}):
+                  with patch.object(m,'request',side_effect=[R(json.dumps([asset]).encode()),*reads]) as transport:
+                      if complete:
+                          m.receive(dst,None)
+                          self.assertEqual((dst/'packets'/'item.zst').read_bytes(),b'compressed')
+                          self.assertEqual(json.loads((dst/'work-result.json').read_text())['waves'],1)
+                      else:
+                          with self.assertRaises(urllib.error.HTTPError) as failure:
+                              m.receive(dst,None)
+                          self.assertEqual(failure.exception.code,404)
+                          self.assertFalse((dst/'work-result.json').exists())
+                          self.assertEqual(list((dst/'packets').iterdir()),[])
+                      self.assertEqual(transport.call_count,len(reads)+1)
+                      self.assertTrue(all(c.args[0]=='GET' for c in transport.mock_calls))
+                      self.assertTrue(all(c.kwargs.get('auth') is False
+                                          for c in transport.mock_calls if c.args[1]==url))
 if __name__=='__main__':unittest.main(verbosity=2)
