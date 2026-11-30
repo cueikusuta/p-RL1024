@@ -1,6 +1,6 @@
 """Private scratch packet receiver; exact frozen validators, no eval of payload."""
 from pathlib import Path
-import hashlib,json,struct,zipfile,re,os
+import hashlib,json,struct,zipfile,re,os,traceback
 import orjson,zstandard
 from scripts.rnad import shared_league_contract as c
 from scripts.rnad import pack_league_battle_audit as a
@@ -38,7 +38,7 @@ def envelope(path,plan,limit_roles):
        return a,body
 def persist(path,data):
     with path.open('xb') as f:f.write(data)
-def verify_packet(task,p,man,plan,receipt,packed,where):
+def _verify_packet(task,p,man,plan,receipt,packed,where):
     receipt=orjson.loads(receipt)
     assert receipt['schema']=='g423-portable-receipt-v1' and receipt['task']==task
     assert len(packed)==receipt['encodedBytes']<=32*1024**2 and digest(packed)==receipt['encodedSHA']
@@ -74,3 +74,46 @@ def verify_packet(task,p,man,plan,receipt,packed,where):
         # Audits are not durable in this isolated experiment.
         proofs[m['match_id']]=(accepted_sha,audit_sha)
     return proofs
+
+# Only fixed labels and source locations can cross the diagnostic boundary.
+# Never log packet identities, decoded rows, or arbitrary exception messages.
+_PACKET_REJECTIONS = {
+    'Illegal Actor behavior/magnet probability/value': 'actor-probability-or-value',
+    'Invalid public versioned battle feature/action tensor': 'battle-tensor',
+    'Invalid authoritative draft public candidate tensor': 'draft-tensor',
+    'Invalid canonical public selection 60 candidate contract': 'selection-tensor',
+    'Incomplete accepted 3-phase timeline': 'timeline',
+    'Incomplete accepted phase coverage': 'phase-coverage',
+    'Wrong accepted battle counts by seat': 'seat-count',
+    'Illegal/privileged phase or seat': 'phase-or-seat',
+    'Missing public/own phase actor input': 'phase-input',
+    'Invalid zero-sum payoff': 'payoff',
+    'Unexpected nonterminal or terminal payoff': 'terminal-payoff',
+    'Incomplete, stale or incorrect authoritative Match metadata': 'match-metadata',
+    'Audit provenance differs from accepted match': 'audit-provenance',
+    'Inconsistent audit coverage': 'audit-coverage',
+    'Invalid audit sequence': 'audit-sequence',
+    'Missing accepted actions in complete log': 'audit-actions',
+    'Invalid round-boundary coverage': 'audit-rounds',
+    'Invalid authority round start/winner': 'audit-round-start',
+    'Invalid authority round end': 'audit-round-end',
+    'Round totals do not reproduce score': 'audit-score',
+    'Different accepted action or policy support': 'audit-action-policy',
+    'Different retained draft support': 'audit-draft-policy',
+}
+_PACKET_FRAME_FILES = ('speed_profile_receive.py','shared_league_contract.py','pack_league_battle_audit.py')
+
+
+def verify_packet(task,p,man,plan,receipt,packed,where):
+    try:
+        return _verify_packet(task,p,man,plan,receipt,packed,where)
+    except ValueError as exc:
+        label = _PACKET_REJECTIONS.get(str(exc), 'unclassified-value')
+        frames = [
+            '%s:%d' % (Path(frame.filename).name, frame.lineno)
+            for frame in traceback.extract_tb(exc.__traceback__)
+            if Path(frame.filename).name in _PACKET_FRAME_FILES
+        ][-5:]
+        print(f'Packet verifier diagnostic: {label}.' +
+              ''.join(' ' + frame for frame in frames), flush=True)
+        raise
