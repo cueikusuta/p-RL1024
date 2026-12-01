@@ -78,8 +78,8 @@ import json,sys,hashlib
 from pathlib import Path
 root=Path(sys.argv[1])
 p=json.loads((root/'perf-plan.json').read_bytes())
-assert p['schema']=='g700-rich-speed-deploy-v1' and p['training_plan_sha256']==sys.argv[2]
-assert set(p['files'])=={'features.mjs','install.py','reuse_embedding.py','team.py','patch_validation.py'}
+assert p['schema']=='g700-rich-speed-deploy-v2' and p['training_plan_sha256']==sys.argv[2]
+assert set(p['files'])=={'features.mjs','install.py','reuse_embedding.py','team.py','patch_validation.py','optimize_learner.py'}
 assert all(hashlib.sha256((root/'perf'/f).read_bytes()).hexdigest()==sha for f,sha in p['files'].items())
 v=p['vm']
 assert (v['matches'],v['updates'],v['state_checks'])==(1280,40,8)
@@ -173,7 +173,8 @@ if [[ -n "$perf" ]]; then
  python "$perf/install.py" "$safe/work/portable/portable-native/portable-affine.cjs" "$portable/scripts/rnad/draft-deepsets-infer.mjs"
  python "$perf/reuse_embedding.py" "$portable/scripts/rnad/draft-deepsets-infer.mjs" "$portable/scripts/rnad/shared_league_actor.mjs" "$portable/scripts/rnad/draft-rich-features.mjs"
  python "$perf/patch_validation.py" "$engine/scripts/rnad/integrated_policy_v1.py"
- printf 'Using checked exact comprehensive speed candidate.\n' >&3
+ python "$perf/optimize_learner.py" "$engine" "$drivers"
+ printf 'Using checked exact comprehensive speed v4.\n' >&3
 else
  python "$impl/overlay.py" "$engine" "$impl/features.mjs" "$impl/team.py"
  python "$impl/overlay.py" "$portable" "$impl/features.mjs" "$impl/team.py"
