@@ -301,15 +301,18 @@ PYTIME
  python "$lab/prepare.py" next "$input" "$work/output" "$next" "$arm"
  python "$lab/verify_generation.py" "$input" "$work" "$next" "$safe/refs/oracle/return/lineage/g$((g+1)).json" "$safe/generations/g$((g+1)).json"
  rm -rf -- "$work"
- phase="seal-$((g+1))"
+ phase="seal-report-$((g+1))"
  sealed=$((g+1))
  pack="$safe/final-g$sealed.tar.gz"
  report="$safe/report-g$sealed"
  mkdir "$report"
  python "$impl/protocol.py" report "$plan" "$prior_report" "$initial" "$next" "$safe/generations" "$report/report.json" "$arm" "$rep" "$GITHUB_RUN_ID" "$GITHUB_SHA"
+ phase="seal-archive-$sealed"
  tar -czf "$pack" -C "$safe/work" "bootstrap-g$sealed"
+ phase="seal-upload-$sealed"
  session="9877201700"
  HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" upload "$pack" "$session" "$sealed" "$safe/asset-g$sealed.json" "$GITHUB_RUN_ID"
+ phase="seal-index-$sealed"
  python - "$safe/asset-g$sealed.json" "$report/index.json" "$sealed" <<'PYINDEX'
 from pathlib import Path
 import json,sys
@@ -321,6 +324,7 @@ PYINDEX
  git -C "$report" -c user.name=league-runner -c user.email=league-runner@users.noreply.github.com commit -qm 'Seal private near-onset checkpoint and verified report'
  ref="refs/heads/lab/g700-rich/run-$GITHUB_RUN_ID/$arm-r$rep/g$sealed"
  test -z "$(gs -C "$report" ls-remote --heads "$remote" "$ref")"
+ phase="seal-ref-$sealed"
  gs -C "$report" push -q "$remote" "HEAD:$ref"
  test "$(gs -C "$report" ls-remote --heads "$remote" "$ref" | cut -f1)" = "$(git -C "$report" rev-parse HEAD)"
  rm -- "$pack"
