@@ -26,6 +26,8 @@ jobs:
           echo "shards=[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]" >> "$GITHUB_OUTPUT"
   prepare:
     needs: [plan]
+    outputs:
+      release_id: ${{ steps.relay.outputs.release_id }}
     if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1
     environment: league-synthetic-handoff
     runs-on: ubuntu-24.04
@@ -70,11 +72,12 @@ jobs:
           repositories: p-rl1024-handoff-private
           permission-contents: write
       - name: prepare
+        id: relay
         env:
           HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}
         run: bash ci/g700-rich-parallel-control.sh prepare
   actor:
-    needs: [plan]
+    needs: [plan, prepare]
     strategy:
       max-parallel: 14
       fail-fast: false
@@ -134,13 +137,14 @@ jobs:
           python -m pip -q install numpy==1.26.4 orjson==3.13.0 zstandard==0.25.0
       - name: actor
         env:
+          LEAGUE_RELAY_RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
           HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}
           LEAGUE_ACTOR_WIDTH: ${{ needs.plan.outputs.width }}
           LEAGUE_SPEED_ROLE: actor
           LEAGUE_SPEED_SHARD: ${{ matrix.shard }}
         run: bash ci/g700-rich-parallel-runner.sh rich 0
   learner:
-    needs: [plan]
+    needs: [plan, prepare]
     if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1
     environment: league-synthetic-handoff
     runs-on: ubuntu-24.04
@@ -195,6 +199,7 @@ jobs:
           permission-contents: write
       - name: learner
         env:
+          LEAGUE_RELAY_RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
           HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}
           LEAGUE_ACTOR_WIDTH: ${{ needs.plan.outputs.width }}
           LEAGUE_SPEED_ROLE: learner
@@ -246,5 +251,6 @@ jobs:
           permission-contents: write
       - name: cleanup
         env:
+          LEAGUE_RELAY_RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
           HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}
         run: bash ci/g700-rich-parallel-control.sh cleanup

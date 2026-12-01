@@ -156,9 +156,10 @@ else
 fi
 # Only a resume, one verified trial generation. No official production lineage writes.
 [[ -n "$old_run" ]] && (( first>=701 && end==first+1 && end<=706 ))
-relay="$root/ci/parallel-prod-relay.py"
+relay="$root/ci/g700-rich-parallel-relay.py"
+[[ "$LEAGUE_RELAY_RELEASE_ID" =~ ^[1-9][0-9]{3,15}$ ]]
 printf '%s  %s
-' b1bc0267315d7b3a1f11095e3ae0c38ad7e227a652ff31263ddbcbc3d796ec45 "$relay" | sha256sum --quiet -c -
+' b1bc0267315d7b3a1f11095e3ae0c38ad7e227a652ff31263ddbcbc3d796ec45 "$root/ci/parallel-prod-relay.py" | sha256sum --quiet -c -
 mkdir "$safe/generations"
 await_both() {
  local done='' c=0
