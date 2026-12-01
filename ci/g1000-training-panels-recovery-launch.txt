@@ -1,3 +1,4 @@
 eval/g1000/20261201-training-panels-plan 656053d9752343cd9cdb704f2ea9506ef1ad588d d42372a2bbd16b4adfafccd3ee1244f17e0aae79ab331df210c0141a83b49f0f
 # Recover only previously unscheduled failed cells.
-# 1000/c005
+# 700/c005
+# 700/base256
