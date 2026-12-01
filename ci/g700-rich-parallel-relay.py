@@ -29,4 +29,6 @@ one("    print('Private draft verified; anonymous request returned 404, and read
 '''    with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as output:
         print('release_id='+str(r['id']),file=output)
     print('Private draft verified; anonymous request returned 404, and readiness marker committed.',flush=True)''')
+one('exc.code in (502,503,504) or (listed_asset and exc.code==404):',
+    'exc.code in (500,502,503,504) or (listed_asset and exc.code==404):')
 exec(compile(src,str(p),'exec'),dict(globals(),__file__=str(p)))
