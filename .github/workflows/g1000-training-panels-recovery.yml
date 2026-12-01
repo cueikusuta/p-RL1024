@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: frozen-g1000-panel-recovery-one-shot
+  group: frozen-g1000-panel-recovery-c005
   cancel-in-progress: false
 jobs:
   evaluation:
@@ -19,9 +19,7 @@ jobs:
       matrix:
         include:
           - candidate: 1000
-            panel: base256
-          - candidate: 1000
-            panel: early
+            panel: c005
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
