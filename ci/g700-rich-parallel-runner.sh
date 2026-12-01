@@ -237,10 +237,20 @@ printf '%s  %s
 ' b1bc0267315d7b3a1f11095e3ae0c38ad7e227a652ff31263ddbcbc3d796ec45 "$root/ci/parallel-prod-relay.py" | sha256sum --quiet -c -
 mkdir "$safe/generations"
 await_both() {
- local done='' c=0
+ local done='' c=0 who=unknown
  wait -n -p done "$p1" "$p2" || c=$?
- if ((c)); then return "$c"; fi
- if [[ "$done" == "$p1" ]]; then wait "$p2"; else wait "$p1"; fi
+ if [[ "${done:-}" == "$p1" ]]; then
+  who=first
+  if ((c==0)); then wait "$p2" || { c=$?; who=second; }; fi
+ elif [[ "${done:-}" == "$p2" ]]; then
+  who=second
+  if ((c==0)); then wait "$p1" || { c=$?; who=first; }; fi
+ fi
+ if ((c)); then
+  printf 'Rich %s %s subprocess failed (exit %d).\n' "$role" "$who" "$c" >&4
+  grep -E '^((Relay diagnostic: [A-Za-z_-]+ HTTP [0-9]+ line [0-9]+)|(Speed controller diagnostic: [A-Za-z]+( [A-Za-z0-9_-]+[.]py:[0-9]+){1,6}))$' "$safe/private.log" >&4 || true
+  return "$c"
+ fi
  p1='' p2=''
 }
 for ((g=first;g<end;g++)); do
