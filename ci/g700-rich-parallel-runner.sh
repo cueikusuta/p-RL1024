@@ -187,10 +187,38 @@ phase=checkpoint-prep
 prior_report="$safe/previous/report.json"
 initial="$safe/work/bootstrap-g$first"
 if [[ -n "$old_run" ]]; then
+ phase=checkpoint-ref
  pinned "$safe/previous" "lab/g700-rich/run-$old_run/$arm-r$rep/g$first" "$old_commit"
- HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" fetch "$safe/resume.tar.gz" "$safe/previous/index.json"
+ phase=checkpoint-download
+ HANDOFF_HTTP_TOKEN="$token" python - "$root/ci" "$safe/resume.tar.gz" "$safe/previous/index.json" 3>&3 <<'PYRESUME'
+import http.client, sys, time, urllib.error
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from release_handoff import ensure_private, fetch
+import json
+dest,meta=map(Path,sys.argv[2:])
+pin=json.loads(meta.read_bytes())['release_asset']
+for attempt in range(3):
+    try:
+        ensure_private()
+        fetch(dest,pin)
+        break
+    except urllib.error.HTTPError as exc:
+        if exc.code not in {404,408,429,500,502,503,504} or attempt==2:
+            raise
+        code=exc.code
+    except (urllib.error.URLError,TimeoutError,ConnectionError,http.client.IncompleteRead):
+        if attempt==2:
+            raise
+        code='transport'
+    with open(3,'w',closefd=False) as log:
+        print(f"Retrying verified checkpoint read (attempt {attempt+2}/3; {code}).",file=log,flush=True)
+    time.sleep(2**attempt)
+PYRESUME
+ phase=checkpoint-extract
  tar -xzf "$safe/resume.tar.gz" -C "$safe/work" --no-same-owner --no-same-permissions "bootstrap-g$first"
  rm -- "$safe/resume.tar.gz"
+ phase=checkpoint-verify
  python "$impl/protocol.py" resume "$plan" "$prior_report" "$initial" "$arm" "$rep" "$old_run" "$old_workflow" "$first"
  if ((first==end)); then
   printf 'Previously sealed target verified. No additional training needed.\n' >&3
