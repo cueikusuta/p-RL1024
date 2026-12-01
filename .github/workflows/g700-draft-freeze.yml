@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         arm: [draft-frozen]
-        rep: [2, 3, 4, 5]
+        rep: [4]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
