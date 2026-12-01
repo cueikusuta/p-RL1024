@@ -6,22 +6,24 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: frozen-g1000-panel-recovery-timeout
+  group: frozen-g1000-panel-recovery-long
   cancel-in-progress: false
 jobs:
   evaluation:
     if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1
     environment: league-synthetic-handoff
     runs-on: ubuntu-24.04
-    timeout-minutes: 24
+    timeout-minutes: 44
     strategy:
       fail-fast: false
       matrix:
         include:
-          - candidate: 700
-            panel: c005
+          - candidate: 1000
+            panel: base256
           - candidate: 700
             panel: base256
+          - candidate: 700
+            panel: c005
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
