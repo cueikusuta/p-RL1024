@@ -138,7 +138,7 @@ jobs:
           LEAGUE_ACTOR_WIDTH: ${{ needs.plan.outputs.width }}
           LEAGUE_SPEED_ROLE: actor
           LEAGUE_SPEED_SHARD: ${{ matrix.shard }}
-        run: bash ci/g700-rich-parallel-runner.sh ci/g700-rich-parallel-launch.txt
+        run: bash ci/g700-rich-parallel-runner.sh rich 0
   learner:
     needs: [plan]
     if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1
@@ -198,7 +198,7 @@ jobs:
           HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}
           LEAGUE_ACTOR_WIDTH: ${{ needs.plan.outputs.width }}
           LEAGUE_SPEED_ROLE: learner
-        run: bash ci/g700-rich-parallel-runner.sh ci/g700-rich-parallel-launch.txt
+        run: bash ci/g700-rich-parallel-runner.sh rich 0
   cleanup:
     needs: [plan, prepare, actor, learner]
     if: always() && github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1
