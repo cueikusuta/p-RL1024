@@ -26,27 +26,28 @@ python - "$d/plan/plan.json" "$d/expected" <<'PYPLAN' >"$d/spec"
 import json,re,sys
 from pathlib import Path
 p=json.loads(Path(sys.argv[1]).read_bytes())
-assert p['schema']=='near-replay-forensics-plan-v1'
-for k,pat,name in [('archived',r'ghprod-par/[0-9]+/verified-[0-9]+','boot-release.json'),('isolated',r'lab/g700-training-ab/near-run-[0-9]+/control-r0/g755','index.json')]:
+assert p['schema']=='near-replay-actor-plan-v1'
+for k,pat,name,member in [
+ ('archived',r'ghlong/[0-9]+/g760/input','input/index.json','bootstrap-g760/past/past-g757'),
+ ('isolated',r'lab/g700-training-ab/near-run-[0-9]+/control-r0/g757','index.json','bootstrap-g757/actor')]:
  x=p[k]
  assert re.fullmatch(pat,x['ref']) and x['name']==name
- assert all(re.fullmatch(fr'[a-f0-9]{{{n}}}',x[f]) for n,f in [(40,'commit'),(64,'archive'),(64,'bootstrap')])
- print(k,x['ref'],x['commit'],x['archive'],x['name'])
-Path(sys.argv[2]).write_text(p['archived']['bootstrap']+' '+p['isolated']['bootstrap']+'\n')
+ assert all(re.fullmatch(fr'[a-f0-9]{{{n}}}',x[f]) for n,f in [(40,'commit'),(64,'archive')])
+ print(k,x['ref'],x['commit'],x['archive'],x['name'],member)
+assert re.fullmatch('[a-f0-9]{64}',p['isolated']['actor'])
+Path(sys.argv[2]).write_text(p['isolated']['actor']+'\n')
 PYPLAN
-while read -r k ref head hash name; do
+while read -r k ref head hash name member; do
  stage="$k"
  pin "$k" "$ref" "$head"
  HANDOFF_HTTP_TOKEN="$token" python ci/release_handoff.py fetch "$d/$k.tar.gz" "$d/$k/$name"
  printf '%s  %s\n' "$hash" "$d/$k.tar.gz"|sha256sum -c -
  mkdir "$d/$k-data"
- tar -xzf "$d/$k.tar.gz" -C "$d/$k-data" --no-same-owner --no-same-permissions bootstrap-g755
+ tar -xzf "$d/$k.tar.gz" -C "$d/$k-data" --no-same-owner --no-same-permissions "$member"
 done <"$d/spec"
-stage=dependencies
-python -m pip -q install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1
 stage=compare
 mkdir "$d/report"
-python ci/g700-replay-forensics.py "$d/archived-data/bootstrap-g755" "$d/isolated-data/bootstrap-g755" "$d/expected" "$d/report/report.json"
+python ci/g700-replay-forensics.py "$d/archived-data/bootstrap-g760/past/past-g757" "$d/isolated-data/bootstrap-g757/actor" "$d/expected" "$d/report/report.json"
 printf '{"run":%s,"workflow":"%s"}\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "$d/report/seal.json"
 stage=seal
 git -C "$d/report" init -q
@@ -55,4 +56,4 @@ git -C "$d/report" -c user.name=league-runner -c user.email=league-runner@users.
 out="refs/heads/eval/g700/replay-forensics-run-$GITHUB_RUN_ID"
 gs -C "$d/report" push -q "$remote" "HEAD:$out"
 test "$(gs -C "$d/report" ls-remote --heads "$remote" "$out" | cut -f1)" = "$(git -C "$d/report" rev-parse HEAD)"
-printf 'Sealed first-update comparison; no training and no model artifacts emitted.\n' >&3
+printf 'Sealed archived actor comparison; no training and no model artifacts emitted.\n' >&3

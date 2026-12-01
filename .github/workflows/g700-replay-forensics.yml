@@ -1,4 +1,4 @@
-name: G755 frozen replay forensic comparison
+name: G757 archived actor replay comparison
 on:
   push:
     branches: [perf/league-private-handoff-synthetic-20261127]
@@ -56,7 +56,7 @@ jobs:
           owner: cueikusuta
           repositories: p-rl1024-handoff-private
           permission-contents: write
-      - name: Compare archived and rerun G755 state without training
+      - name: Compare archived and rerun G757 actor without training
         env:
           HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}
         shell: bash
