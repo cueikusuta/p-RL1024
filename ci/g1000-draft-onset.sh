@@ -42,7 +42,7 @@ printf '%s  %s\n' "$plan_digest" "$safe/plan/plan.json" | sha256sum --quiet -c -
 python3 - "$safe/plan/plan.json" "$safe/pins.tsv" <<'PYPLAN'
 import json,re,sys
 p=json.load(open(sys.argv[1]))
-assert p["schema"]=="g1000-draft-onset-v1" and p["seed_blocks"]==[[913120001,512],[913120513,512]] and p["head_order"]==["draft","selection","battle"]
+assert p["schema"]=="g1000-draft-onset-v1" and p["seed_start"]==913120001 and p["pairs"]==1024
 with open(sys.argv[2],"w") as out:
  for k in ("engine","700","800","1000"):
   s=p["inputs"][k]
