@@ -101,14 +101,14 @@ if (( generation>700 )); then
   donor="$safe/new/bootstrap-g$generation/actor"
 fi
 stage=verified-composition
-python3 - "$safe/plan/plan.json" "$root/ci/g700-heldout-compose.py" "$root/ci/g700-multipolicy-eval.mjs" <<'PYSHA'
+python3 - "$safe/plan/plan.json" "$root/ci/g700-draft-screen-compose.py" "$root/ci/g700-multipolicy-eval.mjs" <<'PYSHA'
 import hashlib,json,sys
 from pathlib import Path
 p=json.loads(Path(sys.argv[1]).read_bytes())
 for key,file in zip(('compose_sha256','evaluator_sha256'),sys.argv[2:]):
  assert hashlib.sha256(Path(file).read_bytes()).hexdigest()==p[key]
 PYSHA
-python3 "$root/ci/g700-heldout-compose.py" "$anchor" "$anchor_pin" "$donor" "$donor_pin" "$generation" "$arm" "$replica" "$safe/work/hybrid"
+python3 "$root/ci/g700-draft-screen-compose.py" "$anchor" "$anchor_pin" "$donor" "$donor_pin" "$generation" "$arm" "$replica" "$safe/work/hybrid"
 cp "$safe/work/hybrid/ablation-provenance.json" "$safe/report/"
 stage=compute
 run_block() {
