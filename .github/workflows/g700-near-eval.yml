@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cell: [control-r0-aq, control-r0-basic, draft-1x-r0-aq, draft-1x-r0-basic, history-wide-r0-aq, history-wide-r0-basic, history-wide-r1-aq, history-wide-r1-basic, priority-off-r0-aq, priority-off-r0-basic, priority-off-r1-aq, priority-off-r1-basic]
+        cell: [control-r1-aq, control-r1-basic, draft-1x-r1-aq, draft-1x-r1-basic]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
