@@ -17,8 +17,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [control, draft-1x, history-wide, priority-off]
-        rep: [0, 1]
+        include:
+          - arm: draft-1x
+            rep: 1
+          - arm: control
+            rep: 1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
