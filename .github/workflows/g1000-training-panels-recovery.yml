@@ -18,14 +18,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - candidate: 700
-            panel: late
           - candidate: 1000
-            panel: late
+            panel: base256
           - candidate: 1000
-            panel: aqbase001
-          - candidate: 1000
-            panel: coretrioaq001
+            panel: early
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
