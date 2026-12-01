@@ -13,7 +13,9 @@ def pin(x,n):
 
 def system(p,cell):
     assert p['schema']==SCHEMA and type(p['start']) is int and 700<=p['start']<766
-    assert p['arms']==list(ARMS) and p['replicate_seed_offsets']=={'0':0,'1':1000000}
+    old_plan=p['arms']==list(ARMS) and p['replicate_seed_offsets']=={'0':0,'1':1000000}
+    new_plan=(p['start'],p['target'])==(754,760) and p['arms']==list(ARMS[:2]) and p['replicate_seed_offsets']=={str(i):1000000*i for i in range(2,6)}
+    assert old_plan or new_plan
     assert type(p['horizon']) is int and 1<=p['horizon']<=6
     g=p['start']
     assert type(p['target']) is int and p['target']<=766 and 1<=p['target']-g<=12
@@ -37,6 +39,7 @@ def system(p,cell):
 def choose(plan,request,arm,rep,pins_out,state_out):
     p=load(plan);q=load(request)
     assert q['schema']=='g700-near-onset-launch-v1' and q['planSha256']==digest(plan)
+    assert arm in p['arms'] and str(rep) in p['replicate_seed_offsets']
     old=q.get('resume',{}).get(f'{arm}-r{rep}')
     start,src=system(p,old)
     g=p['start']

@@ -13,15 +13,12 @@ jobs:
     if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1
     environment: league-synthetic-handoff
     runs-on: ubuntu-24.04
-    timeout-minutes: 58
+    timeout-minutes: 78
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arm: draft-1x
-            rep: 1
-          - arm: control
-            rep: 1
+        arm: [control, draft-1x]
+        rep: [2, 3, 4, 5]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

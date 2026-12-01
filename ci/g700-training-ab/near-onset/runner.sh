@@ -11,7 +11,7 @@ exec 3>&1 4>&2
 trap 'code=$?; if ((code)); then printf "G700 isolated training failed in %s (exit %s); no private data emitted.\n" "$phase" "$code" >&4; fi; rm -rf -- "$safe"' EXIT
 exec >"$safe/private.log" 2>&1
 [[ "${GITHUB_RUN_ATTEMPT:?}" = 1 && "${GITHUB_RUN_ID:?}" =~ ^[0-9]+$ && "${GITHUB_SHA:?}" =~ ^[a-f0-9]{40}$ ]]
-[[ "${1:?}" =~ ^(control|draft-1x|history-wide|priority-off)$ && "${2:?}" =~ ^[01]$ ]]
+[[ "${1:?}" =~ ^(control|draft-1x|history-wide|priority-off)$ && "${2:?}" =~ ^[0-5]$ ]]
 arm="$1"; rep="$2"
 token="${HANDOFF_TOKEN:?}"; unset HANDOFF_TOKEN
 test "$(nproc)" -ge 4
@@ -121,7 +121,7 @@ else
 fi
 mkdir "$safe/generations"
 for ((g=first;g<end;g++)); do
- remaining=$((3100-(SECONDS-started)))
+ remaining=$((4200-(SECONDS-started)))
  if ((remaining<380 && g>first)); then
   printf 'Stopped before time limit; resume from latest privately sealed checkpoint.\n' >&3
   break
