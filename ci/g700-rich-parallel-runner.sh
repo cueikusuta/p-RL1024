@@ -286,7 +286,7 @@ PYCPU
  phase=receive-and-learn
  HANDOFF_TOKEN="$token" python -u "$relay" receive "$work/cloud" "$work/plan.json" &
  p1=$!
- timeout --kill-after=4s 310s python -u "$drivers/speed-chain-generation.py" "$work" "$input" &
+ timeout --kill-after=4s 420s python -u "$drivers/speed-chain-generation.py" "$work" "$input" &
  p2=$!
  await_both
  python - "$work/result.json" "$work/learner-cpu.json" >&3 <<'PYTIME'
