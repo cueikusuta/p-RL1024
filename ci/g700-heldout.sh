@@ -113,7 +113,18 @@ cp "$safe/work/hybrid/ablation-provenance.json" "$safe/report/"
 stage=compute
 run_block() {
   local k="$1" n=$((pairs/4))
-  node "$root/ci/g900-reciprocal-draft-eval.mjs" "$engine" "$((first+n*k))" "$n" "$safe/report/block-$k.json" 700 "$opp" "$safe/work/hybrid"
+  local diag="$safe/worker-$k.log"
+  if ! node "$root/ci/g900-reciprocal-draft-eval.mjs" "$engine" "$((first+n*k))" "$n" "$safe/report/block-$k.json" 700 "$opp" "$safe/work/hybrid" >"$diag" 2>&1; then
+    python3 - "$diag" >&4 <<'PYDIAG'
+import re,sys
+from pathlib import Path
+s=Path(sys.argv[1]).read_text(errors="replace")
+frames=list(dict.fromkeys(re.findall(r'([A-Za-z0-9_-]+\.(?:js|mjs)):(\d+):\d+',s)))[:7]
+tags=[v for v in ("AssertionError","TypeError","RangeError","Expected a resolved non-draw battle","Match stalled","Decision cap exceeded","nominal pool","Invalid RNAD","Unaccepted","Missing round context") if v in s]
+print("Frozen evaluator diagnostic:", ",".join(tags), ",".join("%s:%s"%x for x in frames))
+PYDIAG
+    return 1
+  fi
 }
 pids=()
 for k in 0 1 2 3; do (run_block "$k") & pids+=("$!"); done
