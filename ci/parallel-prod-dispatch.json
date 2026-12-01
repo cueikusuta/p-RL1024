@@ -1,10 +1,10 @@
 {
   "start": 1795954095,
   "session": "1795954095",
-  "input_ref": "ghlong/1795954095/g954/input",
-  "input": "eafb7edf7b7b69163b4e4b061b91eb2ded805306",
+  "input_ref": "ghlong/1795954095/g960/input",
+  "input": "bf09821c5395682177123d7d30681947fa1eec5b",
   "initial": 600,
-  "generation": 954,
+  "generation": 960,
   "deadline": 1796558895,
-  "bytes": 1472312946
+  "bytes": 1495762608
 }
