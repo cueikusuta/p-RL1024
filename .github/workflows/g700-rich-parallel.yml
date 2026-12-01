@@ -79,7 +79,7 @@ jobs:
   actor:
     needs: [plan, prepare]
     strategy:
-      max-parallel: 16
+      max-parallel: 17
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
