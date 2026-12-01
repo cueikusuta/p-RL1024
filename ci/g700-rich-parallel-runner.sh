@@ -45,7 +45,7 @@ pinned() {
 }
 phase=plan
 mapfile -t launch <"$root/ci/g700-rich-parallel-launch.txt"
-[[ "${#launch[@]}" == 2 ]]
+[[ "${#launch[@]}" == 2 || "${#launch[@]}" == 3 ]]
 read -r plan_ref plan_commit plan_digest <<<"${launch[0]}"
 read -r request_ref request_commit request_digest <<<"${launch[1]}"
 [[ "$plan_ref" =~ ^lab/g700-rich/plan-[a-z0-9-]+$ && "$request_ref" =~ ^lab/g700-rich/launch-[a-z0-9-]+$ ]]
@@ -66,6 +66,27 @@ assert set(p['implementation_sha256'])=={x.name for x in root.iterdir()}==expect
 for path,sha in p['implementation_sha256'].items():
     assert hashlib.sha256((root/path).read_bytes()).hexdigest()==sha
 PYVERIFY
+perf=""
+if [[ "${#launch[@]}" == 3 ]]; then
+ phase=performance-pin
+ read -r perf_ref perf_commit perf_digest <<<"${launch[2]}"
+ [[ "$perf_ref" =~ ^lab/g700-rich-perf/plan-[a-z0-9-]+$ && "$perf_commit" =~ ^[a-f0-9]{40}$ && "$perf_digest" =~ ^[a-f0-9]{64}$ ]]
+ pinned "$safe/perf" "$perf_ref" "$perf_commit"
+ printf '%s  %s\n' "$perf_digest" "$safe/perf/perf-plan.json" | sha256sum --quiet -c -
+ python - "$safe/perf" "$plan_digest" <<'PYPERF'
+import json,sys,hashlib
+from pathlib import Path
+root=Path(sys.argv[1])
+p=json.loads((root/'perf-plan.json').read_bytes())
+assert p['schema']=='g700-rich-speed-deploy-v1' and p['training_plan_sha256']==sys.argv[2]
+assert set(p['files'])=={'features.mjs','install.py','reuse_embedding.py','team.py','patch_validation.py'}
+assert all(hashlib.sha256((root/'perf'/f).read_bytes()).hexdigest()==sha for f,sha in p['files'].items())
+v=p['vm']
+assert (v['matches'],v['updates'],v['state_checks'])==(1280,40,8)
+assert 0<v['candidate_ms']*5 <= v['base_ms']*4
+PYPERF
+ perf="$safe/perf/perf"
+fi
 # Extend only the pilot horizon. Preserve the signed base plan and lineage digest.
 python - "$impl/protocol.py" <<'PYCONT'
 import sys
@@ -146,8 +167,17 @@ s=s.replace("'mode':'production-ten-hour-github'","'mode':'g700-rich-distributed
 Path(sys.argv[2]).write_text(s)
 PYPIPE
 phase=rich-overlay
-python "$impl/overlay.py" "$engine" "$impl/features.mjs" "$impl/team.py"
-python "$impl/overlay.py" "$portable" "$impl/features.mjs" "$impl/team.py"
+if [[ -n "$perf" ]]; then
+ python "$impl/overlay.py" "$engine" "$perf/features.mjs" "$perf/team.py"
+ python "$impl/overlay.py" "$portable" "$perf/features.mjs" "$perf/team.py"
+ python "$perf/install.py" "$safe/work/portable/portable-native/portable-affine.cjs" "$portable/scripts/rnad/draft-deepsets-infer.mjs"
+ python "$perf/reuse_embedding.py" "$portable/scripts/rnad/draft-deepsets-infer.mjs" "$portable/scripts/rnad/shared_league_actor.mjs" "$portable/scripts/rnad/draft-rich-features.mjs"
+ python "$perf/patch_validation.py" "$engine/scripts/rnad/integrated_policy_v1.py"
+ printf 'Using checked exact comprehensive speed candidate.\n' >&3
+else
+ python "$impl/overlay.py" "$engine" "$impl/features.mjs" "$impl/team.py"
+ python "$impl/overlay.py" "$portable" "$impl/features.mjs" "$impl/team.py"
+fi
 export LEAGUE_RUNTIME="$safe/work" PYTHONPATH="$engine:$drivers:$lab" PYTHONDONTWRITEBYTECODE=1
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 LEAGUE_PROD_CPU=4
 export LEAGUE_SPEED_SHARD="${LEAGUE_SPEED_SHARD:-0}"
