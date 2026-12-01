@@ -5,3 +5,4 @@ export function preserveLegalSupport(probabilities) {
   if (probabilities.some(p => !Number.isFinite(p) || p < 0)) return probabilities;
   return probabilities.map(p => p === 0 ? Number.MIN_VALUE : p);
 }
+
