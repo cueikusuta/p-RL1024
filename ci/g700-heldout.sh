@@ -101,7 +101,7 @@ if (( generation>700 )); then
   donor="$safe/new/bootstrap-g$generation/actor"
 fi
 stage=verified-composition
-python3 - "$safe/plan/plan.json" "$root/ci/g700-heldout-compose.py" "$root/ci/g900-reciprocal-draft-eval.mjs" <<'PYSHA'
+python3 - "$safe/plan/plan.json" "$root/ci/g700-heldout-compose.py" "$root/ci/g700-multipolicy-eval.mjs" <<'PYSHA'
 import hashlib,json,sys
 from pathlib import Path
 p=json.loads(Path(sys.argv[1]).read_bytes())
@@ -114,7 +114,7 @@ stage=compute
 run_block() {
   local k="$1" n=$((pairs/4))
   local diag="$safe/worker-$k.log"
-  if ! node "$root/ci/g900-reciprocal-draft-eval.mjs" "$engine" "$((first+n*k))" "$n" "$safe/report/block-$k.json" 700 "$opp" "$safe/work/hybrid" >"$diag" 2>&1; then
+  if ! node "$root/ci/g700-multipolicy-eval.mjs" "$engine" "$((first+n*k))" "$n" "$safe/report/block-$k.json" 700 "$opp" "$safe/work/hybrid" >"$diag" 2>&1; then
     python3 - "$diag" >&4 <<'PYDIAG'
 import re,sys
 from pathlib import Path

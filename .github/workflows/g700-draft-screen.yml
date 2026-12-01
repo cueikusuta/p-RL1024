@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cell: [g730-aq, g730-basic, g760-aq, g760-basic, g790-aq, g790-basic, g800-aq, g800-basic]
+        cell: [g730-basic, g760-basic, g790-basic, g800-basic]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

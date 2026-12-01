@@ -35,7 +35,7 @@ pinned() {
 stage=plan
 # Plan reference pin and file digest are set by the finalized launch commit.
 read -r plan_ref plan_commit plan_digest <"$root/ci/g700-draft-screen-launch.txt"
-[[ "$plan_ref" = eval/g700/archived-draft-plan-20261201 && "$plan_commit" =~ ^[a-f0-9]{40}$ && "$plan_digest" =~ ^[a-f0-9]{64}$ ]]
+[[ "$plan_ref" = eval/g700/archived-draft-plan-20261201-basic && "$plan_commit" =~ ^[a-f0-9]{40}$ && "$plan_digest" =~ ^[a-f0-9]{64}$ ]]
 pinned plan "$plan_ref" "$plan_commit"
 printf '%s  %s\n' "$plan_digest" "$safe/plan/plan.json" | sha256sum --quiet -c -
 python3 - "$safe/plan/plan.json" "$cell" "$safe/pins.tsv" <<'PYPLAN'
@@ -101,7 +101,7 @@ if (( generation>700 )); then
   donor="$safe/new/bootstrap-g$generation/actor"
 fi
 stage=verified-composition
-python3 - "$safe/plan/plan.json" "$root/ci/g700-draft-screen-compose.py" "$root/ci/g900-reciprocal-draft-eval.mjs" <<'PYSHA'
+python3 - "$safe/plan/plan.json" "$root/ci/g700-draft-screen-compose.py" "$root/ci/g700-multipolicy-eval.mjs" <<'PYSHA'
 import hashlib,json,sys
 from pathlib import Path
 p=json.loads(Path(sys.argv[1]).read_bytes())
@@ -113,7 +113,18 @@ cp "$safe/work/hybrid/ablation-provenance.json" "$safe/report/"
 stage=compute
 run_block() {
   local k="$1" n=$((pairs/4))
-  node "$root/ci/g900-reciprocal-draft-eval.mjs" "$engine" "$((first+n*k))" "$n" "$safe/report/block-$k.json" 700 "$opp" "$safe/work/hybrid"
+  local diag="$safe/worker-$k.log"
+  if ! node "$root/ci/g700-multipolicy-eval.mjs" "$engine" "$((first+n*k))" "$n" "$safe/report/block-$k.json" 700 "$opp" "$safe/work/hybrid" >"$diag" 2>&1; then
+    python3 - "$diag" >&4 <<'PYDIAG'
+import re,sys
+from pathlib import Path
+s=Path(sys.argv[1]).read_text(errors="replace")
+frames=list(dict.fromkeys(re.findall(r'([A-Za-z0-9_-]+\.(?:js|mjs)):(\d+):\d+',s)))[:7]
+tags=[v for v in ("AssertionError","TypeError","RangeError","Expected a resolved non-draw battle","Match stalled","Decision cap exceeded","nominal pool","Invalid RNAD","Unaccepted","Missing round context") if v in s]
+print("Frozen evaluator diagnostic:", ",".join(tags), ",".join("%s:%s"%x for x in frames))
+PYDIAG
+    return 1
+  fi
 }
 pids=()
 for k in 0 1 2 3; do (run_block "$k") & pids+=("$!"); done
