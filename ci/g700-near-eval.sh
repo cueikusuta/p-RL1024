@@ -44,12 +44,13 @@ from pathlib import Path
 p=json.loads(Path(sys.argv[1]).read_bytes())
 assert p["schema"]=="g700-causal-held-out-v1"
 first,n=p["cohort"]['first'],p["cohort"]['pairs']
-assert first==918312000 and n in (256,512,1024)
+assert (first,n)==(918460000,1024)
+assert p['replicas']==[2,3,4,5] and p['arms']==['control','draft-1x']
 rows=[x for x in p['cells'] if x['id']==sys.argv[2]]
 assert len(rows)==1
 c=rows[0]
 a,r,g,o=(c[k] for k in ('arm','replica','generation','opponent'))
-assert a in ('frozen-g700','control','draft-1x','history-wide','priority-off')
+assert a in p['arms'] and r in p['replicas'] and g==760
 assert o in ('AQ','Basic') and type(r) is int and 0<=r<10 and type(g) is int and 700<=g<=825
 assert (a=='frozen-g700')==(g==700)
 def valid_spec(s):

@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cell: [control-r1-aq, control-r1-basic, draft-1x-r1-aq, draft-1x-r1-basic]
+        cell: [control-r2-aq, control-r2-basic, control-r3-aq, control-r3-basic, control-r4-aq, control-r4-basic, control-r5-aq, control-r5-basic, draft-1x-r2-aq, draft-1x-r2-basic, draft-1x-r3-aq, draft-1x-r3-basic, draft-1x-r4-aq, draft-1x-r4-basic, draft-1x-r5-aq, draft-1x-r5-basic]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
