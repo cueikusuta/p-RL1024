@@ -48,8 +48,8 @@ def patch(engine,portable,drivers,reference,arm,pins):
     s=one(s,"        proofs[m['match_id']]=(accepted_sha,audit_sha)",
           """        priority=[r for r in audit['rows'] if r.get('priorityTraining')]
         if priority:
-            selected=sum(r.get('action',{}).get('index') == r['priorityTraining']['priorityIndex']
-                         for r in priority if isinstance(r.get('action'),dict))
+            selected=sum(m['events'][r['actionOrdinal']]['action_index'] == r['priorityTraining']['priorityIndex']
+                         for r in priority)
             persist(where/'detailed'/(m['match_id']+'.json'),
                     orjson.dumps({'eligible':len(priority),'said_priority':selected}))
         proofs[m['match_id']]=(accepted_sha,audit_sha)""")
