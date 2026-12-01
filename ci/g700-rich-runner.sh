@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+root="$PWD"
+lab="$root/ci/g700-training-ab"
+near="$lab/near-onset"
+started=$SECONDS
+safe="$(mktemp -d "${RUNNER_TEMP:?}/g700-training-ab.XXXXXXXX")"
+phase=setup
+exec 3>&1 4>&2
+trap 'code=$?; if ((code)); then printf "G700 isolated training failed in %s (exit %s); no private data emitted.\n" "$phase" "$code" >&4; fi; rm -rf -- "$safe"' EXIT
+exec >"$safe/private.log" 2>&1
+[[ "${GITHUB_RUN_ATTEMPT:?}" = 1 && "${GITHUB_RUN_ID:?}" =~ ^[0-9]+$ && "${GITHUB_SHA:?}" =~ ^[a-f0-9]{40}$ ]]
+[[ "${1:?}" =~ ^rich$ && "${2:?}" =~ ^0$ ]]
+arm="$1"; rep="$2"
+token="${HANDOFF_TOKEN:?}"; unset HANDOFF_TOKEN
+test "$(nproc)" -ge 4
+cat >"$safe/askpass" <<'EOF'
+#!/bin/sh
+case "$1" in
+  *Username*) echo x-access-token;;
+  *Password*) printf '%s\n' "${HANDOFF_HTTP_TOKEN:?}";;
+  *) exit 1;;
+esac
+EOF
+chmod 700 "$safe/askpass"
+remote=https://github.com/cueikusuta/p-rl1024-handoff-private.git
+gs() {
+  GIT_ASKPASS="$safe/askpass" GIT_TERMINAL_PROMPT=0 HANDOFF_HTTP_TOKEN="$token" \
+    git -c credential.helper= -c http.followRedirects=false "$@"
+}
+pinned() {
+  mkdir "$1"
+  git -C "$1" init -q
+  gs -C "$1" fetch -q --depth=1 "$remote" "refs/heads/$2"
+  test "$(git -C "$1" rev-parse FETCH_HEAD)" = "$3"
+  git -C "$1" checkout -q --detach FETCH_HEAD
+}
+phase=plan
+mapfile -t launch <"$root/ci/g700-rich-launch.txt"
+[[ "${#launch[@]}" == 2 ]]
+read -r plan_ref plan_commit plan_digest <<<"${launch[0]}"
+read -r request_ref request_commit request_digest <<<"${launch[1]}"
+[[ "$plan_ref" =~ ^lab/g700-rich/plan-[a-z0-9-]+$ && "$request_ref" =~ ^lab/g700-rich/launch-[a-z0-9-]+$ ]]
+[[ "$plan_commit" =~ ^[a-f0-9]{40}$ && "$request_commit" =~ ^[a-f0-9]{40}$ && "$plan_digest" =~ ^[a-f0-9]{64}$ && "$request_digest" =~ ^[a-f0-9]{64}$ ]]
+pinned "$safe/plan-repo" "$plan_ref" "$plan_commit"
+pinned "$safe/request-repo" "$request_ref" "$request_commit"
+impl="$safe/plan-repo/g700-rich"
+plan="$safe/plan-repo/plan.json"
+request="$safe/request-repo/launch.json"
+printf '%s  %s\n' "$plan_digest" "$plan" "$request_digest" "$request" | sha256sum --quiet -c -
+python - "$plan" "$impl" <<'PYVERIFY'
+import hashlib,json,sys
+from pathlib import Path
+p=json.loads(Path(sys.argv[1]).read_bytes())
+root=Path(sys.argv[2])
+expected={'protocol.py','overlay.py','features.mjs','team.py','migrate.py'}
+assert set(p['implementation_sha256'])=={x.name for x in root.iterdir()}==expected
+for path,sha in p['implementation_sha256'].items():
+    assert hashlib.sha256((root/path).read_bytes()).hexdigest()==sha
+PYVERIFY
+export PYTHONPATH="$lab"
+python "$impl/protocol.py" choose "$plan" "$request" "$arm" "$rep" "$safe/pins.tsv" "$safe/state"
+read -r first end old_run old_commit old_workflow <"$safe/state"
+mkdir -p "$safe/work" "$safe/report" "$safe/refs"
+while read -r kind ref pin sha; do
+ phase="input-$kind"
+ store="$safe/refs/$kind"
+ pinned "$store" "$ref" "$pin"
+ case "$kind" in
+ engine)
+   cat "$store"/input/payload.part-* >"$safe/input.tar.gz"
+   members=(engine plan.json priority light-source portable actor-native-overlay.patch);;
+ oracle)
+   test -d "$store/return/lineage"
+   for ((j=first+1;j<=end;j++)); do test -f "$store/return/lineage/g$j.json"; done
+   continue;;
+ *)
+   HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" fetch "$safe/input.tar.gz" "$store/input/index.json"
+   members=("bootstrap-g$kind");;
+ esac
+ printf '%s  %s\n' "$sha" "$safe/input.tar.gz" | sha256sum --quiet -c -
+ if [[ "$kind" == "$first" && -z "$old_run" ]]; then
+   mkdir "$safe/original"
+   dest="$safe/original"
+ else dest="$safe/work"; fi
+ tar -xzf "$safe/input.tar.gz" -C "$dest" --no-same-owner --no-same-permissions "${members[@]}"
+ rm -- "$safe/input.tar.gz"
+done <"$safe/pins.tsv"
+phase=drivers
+engine="$safe/work/engine"
+portable="$safe/work/vm-portable-engine"
+test "$(git -C "$engine" rev-parse HEAD)" = 52db2cf0367579ee7f9b097a404649cdad47e903
+test -z "$(git -C "$engine" status --porcelain --untracked-files=no)"
+git clone --quiet --no-local --depth=1 "file://$engine" "$portable"
+git -C "$portable" apply --check "$safe/work/actor-native-overlay.patch"
+git -C "$portable" apply "$safe/work/actor-native-overlay.patch"
+# Exact original G700-era fork. No credentials sent to this public Git fetch.
+git init --quiet "$safe/public"
+git -C "$safe/public" -c credential.helper= -c http.followRedirects=false fetch --quiet --depth=1 https://github.com/cueikusuta/p-RL1024.git 3287f8b8ae6e75f4b54e989fe376bdb50351af38
+test "$(git -C "$safe/public" rev-parse FETCH_HEAD)" = 3287f8b8ae6e75f4b54e989fe376bdb50351af38
+mkdir "$safe/reference"
+python - "$safe/public" "$safe/reference" "$plan" <<'PY'
+from pathlib import Path
+import json,re,subprocess,sys
+for name in json.loads(Path(sys.argv[3]).read_bytes())['drivers_sha256']:
+ assert re.fullmatch(r'[a-zA-Z0-9_.-]+\.py',name)
+ source=subprocess.check_output(['git','-C',sys.argv[1],'show','FETCH_HEAD:ci/'+name])
+ (Path(sys.argv[2])/name).write_bytes(source.rstrip()+b'\n')
+PY
+drivers="$safe/drivers"
+python "$lab/patch.py" "$engine" "$portable" "$drivers" "$safe/reference" control "$plan"
+phase=rich-overlay
+python "$impl/overlay.py" "$engine" "$impl/features.mjs" "$impl/team.py"
+python "$impl/overlay.py" "$portable" "$impl/features.mjs" "$impl/team.py"
+export LEAGUE_RUNTIME="$safe/work" PYTHONPATH="$engine:$drivers:$lab" PYTHONDONTWRITEBYTECODE=1
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 LEAGUE_PROD_CPU=4 LEAGUE_SPEED_SHARD=0 LEAGUE_ACTOR_WIDTH=1
+export RNAD_LEARNER_BACKEND=parallel RNAD_PARALLEL_VECTOR=0 RNAD_PREP_CODEC=orjson RNAD_PREP_FAST_JSON=1 RNAD_LEARNER_JSON_CODEC=orjson
+cd "$engine"
+phase=checkpoint-prep
+prior_report="$safe/previous/report.json"
+initial="$safe/work/bootstrap-g$first"
+if [[ -n "$old_run" ]]; then
+ pinned "$safe/previous" "lab/g700-rich/run-$old_run/$arm-r$rep/g$first" "$old_commit"
+ HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" fetch "$safe/resume.tar.gz" "$safe/previous/index.json"
+ tar -xzf "$safe/resume.tar.gz" -C "$safe/work" --no-same-owner --no-same-permissions "bootstrap-g$first"
+ rm -- "$safe/resume.tar.gz"
+ python "$impl/protocol.py" resume "$plan" "$prior_report" "$initial" "$arm" "$rep" "$old_run" "$old_workflow" "$first"
+ if ((first==end)); then
+  printf 'Previously sealed target verified. No additional training needed.\n' >&3
+  exit 0
+ fi
+else
+ python "$near/initial.py" "$plan" "$safe/work" "$safe/original/bootstrap-g$first" "$initial" "$arm" "$rep"
+ phase=rich-migration
+ python "$impl/migrate.py" "$initial"
+fi
+mkdir "$safe/generations"
+for ((g=first;g<end;g++)); do
+ remaining=$((4200-(SECONDS-started)))
+ if ((remaining<380 && g>first)); then
+  printf 'Stopped before time limit; resume from latest privately sealed checkpoint.\n' >&3
+  break
+ fi
+ ((remaining>300))
+ gen_limit=$((remaining-90))
+ phase="train-$g"
+ input="$safe/work/bootstrap-g$g"
+ work="$safe/work/training-g$g"
+ next="$safe/work/bootstrap-g$((g+1))"
+ mkdir "$work"
+ python "$drivers/long_state.py" plan "$input" "$safe/work/plan.json" "$work/plan.json" "$g" "$GITHUB_RUN_ID"
+ python "$drivers/speed-priority.py" "$work/plan.json" "$engine"
+ timeout --kill-after=8s "${gen_limit}s" python -u "$drivers/speed-chain-generation.py" "$work" "$input"
+ phase="verify-$g"
+ python "$lab/prepare.py" next "$input" "$work/output" "$next" "$arm"
+ python "$lab/verify_generation.py" "$input" "$work" "$next" "$safe/refs/oracle/return/lineage/g$((g+1)).json" "$safe/generations/g$((g+1)).json"
+ rm -rf -- "$work"
+ phase="seal-$((g+1))"
+ sealed=$((g+1))
+ pack="$safe/final-g$sealed.tar.gz"
+ report="$safe/report-g$sealed"
+ mkdir "$report"
+ python "$impl/protocol.py" report "$plan" "$prior_report" "$initial" "$next" "$safe/generations" "$report/report.json" "$arm" "$rep" "$GITHUB_RUN_ID" "$GITHUB_SHA"
+ tar -czf "$pack" -C "$safe/work" "bootstrap-g$sealed"
+ session="9877201700"
+ HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" upload "$pack" "$session" "$sealed" "$safe/asset-g$sealed.json" "$GITHUB_RUN_ID"
+ python - "$safe/asset-g$sealed.json" "$report/index.json" "$sealed" <<'PYINDEX'
+from pathlib import Path
+import json,sys
+p=Path(sys.argv[1])
+Path(sys.argv[2]).write_text(json.dumps({'generation':int(sys.argv[3]),'release_asset':json.loads(p.read_bytes())})+'\n')
+PYINDEX
+ git -C "$report" init -q
+ git -C "$report" add -- report.json index.json
+ git -C "$report" -c user.name=league-runner -c user.email=league-runner@users.noreply.github.com commit -qm 'Seal private near-onset checkpoint and verified report'
+ ref="refs/heads/lab/g700-rich/run-$GITHUB_RUN_ID/$arm-r$rep/g$sealed"
+ test -z "$(gs -C "$report" ls-remote --heads "$remote" "$ref")"
+ gs -C "$report" push -q "$remote" "HEAD:$ref"
+ test "$(gs -C "$report" ls-remote --heads "$remote" "$ref" | cut -f1)" = "$(git -C "$report" rev-parse HEAD)"
+ rm -- "$pack"
+ if ((g>first)); then rm -rf -- "$input"; fi
+ printf 'Sealed isolated G%s privately, 1280 validated matches and 40 ordered updates. No promotion.\n' "$sealed" >&3
+done
