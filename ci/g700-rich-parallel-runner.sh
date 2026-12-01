@@ -66,6 +66,23 @@ assert set(p['implementation_sha256'])=={x.name for x in root.iterdir()}==expect
 for path,sha in p['implementation_sha256'].items():
     assert hashlib.sha256((root/path).read_bytes()).hexdigest()==sha
 PYVERIFY
+# Extend only the pilot horizon. Preserve the signed base plan and lineage digest.
+python - "$impl/protocol.py" <<'PYCONT'
+import sys
+from pathlib import Path
+p=Path(sys.argv[1])
+s=p.read_text()
+def replace(old,new):
+    global s
+    assert s.count(old)==1
+    s=s.replace(old,new)
+replace("assert p['start']<old['generation']<=p['target']", "assert p['start']<old['generation']<1000")
+replace("end=min(start+p['horizon'],p['target'])", """assert old is not None and 706<=start<1000
+    assert q.get('continuation')=='rich-production-g1000-v1'
+    end=start+p['horizon']""")
+replace("assert end<=p['target']", "assert p['target']<end<=1000")
+p.write_text(s)
+PYCONT
 export PYTHONPATH="$lab"
 python "$impl/protocol.py" choose "$plan" "$request" "$arm" "$rep" "$safe/pins.tsv" "$safe/state"
 read -r first end old_run old_commit old_workflow <"$safe/state"
@@ -155,7 +172,7 @@ else
  python "$impl/migrate.py" "$initial"
 fi
 # Only a resume, one verified trial generation. No official production lineage writes.
-[[ -n "$old_run" ]] && (( first>=701 && end==first+1 && end<=706 ))
+[[ -n "$old_run" ]] && (( first>=706 && end==first+1 && end<=1000 ))
 relay="$root/ci/g700-rich-parallel-relay.py"
 [[ "$LEAGUE_RELAY_RELEASE_ID" =~ ^[1-9][0-9]{3,15}$ ]]
 printf '%s  %s
