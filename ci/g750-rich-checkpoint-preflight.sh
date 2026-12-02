@@ -230,8 +230,21 @@ for attempt in range(3):
         ensure_private()
         fetch(dest,pin)
         break
+    except RuntimeError as exc:
+        kinds={
+            "private repository identity mismatch":"repo-identity",
+            "invalid checkpoint archive pin":"pin-shape",
+            "download does not match checksum":"hash-size",
+            "oversize response":"oversize",
+            "unexpected GitHub redirect":"redirect",
+        }
+        with open(3,'w',closefd=False) as log:
+            print("Checkpoint read diagnostic:",kinds.get(str(exc),"runtime"),file=log,flush=True)
+        raise
     except urllib.error.HTTPError as exc:
         if exc.code not in {404,408,429,500,502,503,504} or attempt==2:
+            with open(3,'w',closefd=False) as log:
+                print(f"Checkpoint read diagnostic: HTTP {int(exc.code)}",file=log,flush=True)
             raise
         code=exc.code
     except (urllib.error.URLError,TimeoutError,ConnectionError,http.client.IncompleteRead):
