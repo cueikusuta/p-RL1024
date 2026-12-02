@@ -365,7 +365,97 @@ print(f"Rich async timeline: {int(v['active_elapsed_s'])} s compute, first updat
 PYTIME
  phase="verify-$g"
  python "$lab/prepare.py" next "$input" "$work/output" "$next" "$arm"
- python "$lab/verify_generation.py" "$input" "$work" "$next" "$safe/refs/oracle/return/lineage/g$((g+1)).json" "$safe/generations/g$((g+1)).json"
+ printf '%s  %s\n' 9e88c742e52c9f7ab30cdf3a1651ef0e5787e98da33205fdc95a2297eee0dc19 "$lab/verify_generation.py" | sha256sum --quiet -c -
+ cat >"$safe/verify-generation-ordered.py" <<'PYORDEREDSEAL'
+"""Summarize strictly verified train receipts; no individual matches leave scratch."""
+from pathlib import Path
+from collections import Counter,defaultdict
+import math
+import hashlib
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
+import orjson
+import sys
+from prepare import load,write,digest
+
+def verify_one(task):
+    work,key,role,accepted,opponent=task
+    raw=(work/'matches'/f'{key}.json').read_bytes()
+    row=orjson.loads(raw)
+    assert hashlib.sha256(raw).hexdigest()==accepted and row['match_id']==key and row['completed'] is True
+    assert row['opponent_sha256']==opponent
+    seat=row['learner_seat']
+    aux=work/'detailed'/f'{key}.json'
+    priority=load(aux) if aux.is_file() else None
+    drafts=[]
+    for e in row['events']:
+        if role!='self' and e['actor']!=seat:continue
+        if e['phase']!='draft':continue
+        pi=e['policy_pi']
+        drafts.append((max(pi),sum(p*math.log(p) for p in pi if p)))
+    return role,int(row['winner']==seat),priority,drafts
+
+def main():
+    from scripts.rnad import shared_league_contract as c
+    boot,work,child,old_lineage,destination=map(Path,sys.argv[1:6])
+    a=load(boot/'generation-manifest.json')
+    old=a['generation']; new=old+1
+    b=load(child/'generation-manifest.json')
+    result=load(work/'result.json')
+    proof=load(work/'strict.json')
+    idx=load(work/'output'/f'generation{new}-index.json')
+    cp=work/'output'/f'checkpoint-g{new}.pt'
+    ix=load(child/'checkpoint-index.json')
+    assert proof['accepted']==proof['audits']==1280 and proof['roles']==20 and len(proof['pairs'])==1280
+    assert result['generation']==old and result['production_launched'] is False and result['actual_ordered_updates']==40
+    assert b['generation']==new and idx['full_checkpoint_sha256']==ix['prior_generation_checkpoint_sha256']==digest(cp)
+    assert ix['sha256']==digest(child/'checkpoint-g0.pt')
+    replay=None
+    if old_lineage.is_file():
+        reference=load(old_lineage)
+        assert reference['inputGeneration']==old and reference['generation']==new
+        ref=reference['pairVerification']['pairs']
+        amt=sum(p[0]==ref.get(k,[''])[0] for k,p in proof['pairs'].items())
+        replay={'officialMatchIdSetMatches':set(ref)==set(proof['pairs']),'acceptedBytesMatched':amt,
+                'acceptedBytesExpected':1280,'officialControlCheckpointSha256':reference['checkpointSHA256'],
+                'fullCheckpointSerializationMatched':digest(cp)==reference['checkpointSHA256']}
+    telemetry={n:Counter() for n in ("self","historical","fixed")}
+    tasks=[]
+    for key,(accepted,audit) in proof["pairs"].items():
+        i=int(key.split('-')[1].removeprefix('a'))
+        role,opp=c._opponent(a,i)
+        tasks.append((work,key,role,accepted,opp["sha256"]))
+    with ProcessPoolExecutor(max_workers=4,mp_context=get_context("spawn")) as pool:
+        # Ordered reduction preserves all of the original floating additions.
+        for role,won,priority,drafts in pool.map(verify_one,tasks,chunksize=4):
+            z=telemetry[role]
+            z["matches"]+=1
+            z["designated_seat_wins"]+=won
+            if priority is not None:
+                z["priority_eligible_decisions"]+=priority["eligible"]
+                z["priority_chosen_decisions"]+=priority["said_priority"]
+            for mass,entropy in drafts:
+                z["draft_decisions"]+=1
+                z["draft_top_mass_sum"]+=mass
+                z["draft_policy_entropy_sum"]-=entropy
+    roles={role:dict(z,draft_top_mass_mean=z['draft_top_mass_sum']/z['draft_decisions'],
+                        draft_entropy_mean=z['draft_policy_entropy_sum']/z['draft_decisions']) for role,z in telemetry.items()}
+    assert [roles[k]['matches'] for k in ('self','historical','fixed')]==[512,512,256]
+    write(destination,{'inputGeneration':old,'generation':new,
+        'oldModelManifestSha256':digest(boot/'actor/manifest.json'),
+        'newModelManifestSha256':digest(child/'actor/manifest.json'),
+        'priorBootstrapSha256':digest(boot/'checkpoint-g0.pt'),'bootstrapSha256':ix['sha256'],
+        'trainedCheckpointSha256':digest(cp),'oldManifestSha256':c.verify_manifest(a),
+        'newManifestSha256':c.verify_manifest(b),'roles':roles,'historical':a['opponents']['historical'],
+        'learnerElapsedSeconds':result['active_elapsed_s'],'officialReplay':replay})
+
+
+if __name__=="__main__":
+    main()
+PYORDEREDSEAL
+ printf '%s  %s\n' 1eeda23e00592f8d113c456412548048f3f2c5a4483ce5f8c000c5a12dd37966 "$safe/verify-generation-ordered.py" | sha256sum --quiet -c -
+ python "$safe/verify-generation-ordered.py" "$input" "$work" "$next" "$safe/refs/oracle/return/lineage/g$((g+1)).json" "$safe/generations/g$((g+1)).json"
+ printf 'Checked exact shard records with four ordered checkpoint verification workers.\n' >&3
  rm -rf -- "$work"
  phase="seal-report-$((g+1))"
  sealed=$((g+1))
