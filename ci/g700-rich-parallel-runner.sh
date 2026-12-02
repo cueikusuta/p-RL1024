@@ -45,7 +45,7 @@ pinned() {
 }
 phase=plan
 mapfile -t launch <"$root/ci/g700-rich-parallel-launch.txt"
-[[ "${#launch[@]}" == 2 || "${#launch[@]}" == 3 ]]
+[[ "${#launch[@]}" == 4 ]]
 read -r plan_ref plan_commit plan_digest <<<"${launch[0]}"
 read -r request_ref request_commit request_digest <<<"${launch[1]}"
 [[ "$plan_ref" =~ ^lab/g700-rich/plan-[a-z0-9-]+$ && "$request_ref" =~ ^lab/g700-rich/launch-[a-z0-9-]+$ ]]
@@ -67,7 +67,7 @@ for path,sha in p['implementation_sha256'].items():
     assert hashlib.sha256((root/path).read_bytes()).hexdigest()==sha
 PYVERIFY
 perf=""
-if [[ "${#launch[@]}" == 3 ]]; then
+if (( ${#launch[@]} >= 3 )); then
  phase=performance-pin
  read -r perf_ref perf_commit perf_digest <<<"${launch[2]}"
  [[ "$perf_ref" =~ ^lab/g700-rich-perf/plan-[a-z0-9-]+$ && "$perf_commit" =~ ^[a-f0-9]{40}$ && "$perf_digest" =~ ^[a-f0-9]{64}$ ]]
@@ -87,6 +87,26 @@ assert 0<v['candidate_ms']*5 <= v['base_ms']*4
 PYPERF
  perf="$safe/perf/perf"
 fi
+phase=actor-addon-pin
+read -r addon_ref addon_commit addon_digest <<<"${launch[3]}"
+[[ "$addon_ref" =~ ^lab/g700-rich-perf/actor-addon-[a-z0-9-]+$ &&
+   "$addon_commit" =~ ^[a-f0-9]{40}$ && "$addon_digest" =~ ^[a-f0-9]{64}$ ]]
+pinned "$safe/options-addon" "$addon_ref" "$addon_commit"
+addon="$safe/options-addon/actor-addon"
+printf '%s  %s\n' "$addon_digest" "$addon/addon-plan.json" | sha256sum --quiet -c -
+python - "$addon" "$perf_digest" <<'PYADDON'
+from pathlib import Path
+import hashlib,json,sys
+root=Path(sys.argv[1])
+p=json.loads((root/'addon-plan.json').read_bytes())
+assert p['schema']=='g700-rich-speed-addon-actor-v1'
+assert p['requires_v4_plan_sha256']==sys.argv[2]
+assert set(p['files'])=={'compact-pipeline.py','frozen-battle-setup.py','native-policy-head.py'}
+assert all(hashlib.sha256((root/f).read_bytes()).hexdigest()==h for f,h in p['files'].items())
+v=p['verification']
+assert (v['matches'],v['updates'],v['state_checks'])==(1280,40,8)
+assert 0<v['candidate_ms']<v['reference_ms']
+PYADDON
 # Extend only the pilot horizon. Preserve the signed base plan and lineage digest.
 python - "$impl/protocol.py" <<'PYCONT'
 import sys
@@ -178,6 +198,12 @@ if [[ -n "$perf" ]]; then
 else
  python "$impl/overlay.py" "$engine" "$impl/features.mjs" "$impl/team.py"
  python "$impl/overlay.py" "$portable" "$impl/features.mjs" "$impl/team.py"
+fi
+if [[ "$role" == actor ]]; then
+ for method in compact-pipeline frozen-battle-setup native-policy-head; do
+  python "$addon/$method.py" "$portable"
+ done
+ printf 'Using checked exact comprehensive actor speed v5.\n' >&3
 fi
 export LEAGUE_RUNTIME="$safe/work" PYTHONPATH="$engine:$drivers:$lab" PYTHONDONTWRITEBYTECODE=1
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 LEAGUE_PROD_CPU=4
