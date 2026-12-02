@@ -338,7 +338,32 @@ PYTIME
  tar -czf "$pack" -C "$safe/work" "bootstrap-g$sealed"
  phase="seal-upload-$sealed"
  session="9877201700"
- HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" upload "$pack" "$session" "$sealed" "$safe/asset-g$sealed.json" "$GITHUB_RUN_ID"
+ rc=0
+ HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" upload "$pack" "$session" "$sealed" "$safe/asset-g$sealed.json" "$GITHUB_RUN_ID" >"$safe/upload-diagnostic.log" 2>&1 || rc=$?
+ if ((rc)); then
+   grep -E '^Release diagnostic: (repository|validation|release-create|release-identity|asset-upload|asset-metadata|asset-readback|local-seal) (HTTP [1-5][0-9][0-9]|failed)
+ phase="seal-index-$sealed"
+ python - "$safe/asset-g$sealed.json" "$report/index.json" "$sealed" <<'PYINDEX'
+from pathlib import Path
+import json,sys
+p=Path(sys.argv[1])
+Path(sys.argv[2]).write_text(json.dumps({'generation':int(sys.argv[3]),'release_asset':json.loads(p.read_bytes())})+'\n')
+PYINDEX
+ git -C "$report" init -q
+ git -C "$report" add -- report.json index.json
+ git -C "$report" -c user.name=league-runner -c user.email=league-runner@users.noreply.github.com commit -qm 'Seal private near-onset checkpoint and verified report'
+ ref="refs/heads/lab/g700-rich/run-$GITHUB_RUN_ID/$arm-r$rep/g$sealed"
+ test -z "$(gs -C "$report" ls-remote --heads "$remote" "$ref")"
+ phase="seal-ref-$sealed"
+ gs -C "$report" push -q "$remote" "HEAD:$ref"
+ test "$(gs -C "$report" ls-remote --heads "$remote" "$ref" | cut -f1)" = "$(git -C "$report" rev-parse HEAD)"
+ rm -- "$pack"
+ if ((g>first)); then rm -rf -- "$input"; fi
+ printf 'Sealed isolated G%s privately, 1280 validated matches and 40 ordered updates. No promotion.\n' "$sealed" >&3
+done
+ "$safe/upload-diagnostic.log" >&4 || true
+   exit "$rc"
+ fi
  phase="seal-index-$sealed"
  python - "$safe/asset-g$sealed.json" "$report/index.json" "$sealed" <<'PYINDEX'
 from pathlib import Path
