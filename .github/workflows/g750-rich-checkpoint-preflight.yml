@@ -58,7 +58,7 @@ jobs:
           private-key: ${{ steps.pem.outputs.HANDOFF_NORMALIZED_PEM }}
           owner: cueikusuta
           repositories: p-rl1024-handoff-private
-          permission-contents: read
+          permission-contents: write
       - name: learner
         env:
           HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}

@@ -278,3 +278,5 @@ PYDEBUG
  exit 0
 fi
 exit 1
+
+# Use the already scoped production installation token for the same saved checkpoint.
