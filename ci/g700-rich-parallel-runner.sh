@@ -99,9 +99,9 @@ from pathlib import Path
 import hashlib,json,sys
 root=Path(sys.argv[1])
 p=json.loads((root/'addon-plan.json').read_bytes())
-assert p['schema']=='g700-rich-speed-addon-actor-v1'
+assert p['schema']=='g700-rich-speed-addon-packed-v2'
 assert p['requires_v4_plan_sha256']==sys.argv[2]
-assert set(p['files'])=={'compact-pipeline.py','frozen-battle-setup.py','native-policy-head.py'}
+assert set(p['files'])=={'compact-pipeline.py','frozen-battle-setup.py','native-policy-head.py','battle-input-batch.py'}
 assert all(hashlib.sha256((root/f).read_bytes()).hexdigest()==h for f,h in p['files'].items())
 v=p['verification']
 assert (v['matches'],v['updates'],v['state_checks'])==(1280,40,8)
@@ -204,6 +204,9 @@ if [[ "$role" == actor ]]; then
   python "$addon/$method.py" "$portable"
  done
  printf 'Using checked exact comprehensive actor speed v5.\n' >&3
+else
+ python "$addon/battle-input-batch.py" "$engine"
+ printf 'Using checked exact comprehensive packed Battle replay.\n' >&3
 fi
 export LEAGUE_RUNTIME="$safe/work" PYTHONPATH="$engine:$drivers:$lab" PYTHONDONTWRITEBYTECODE=1
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 LEAGUE_PROD_CPU=4
@@ -338,12 +341,7 @@ PYTIME
  tar -czf "$pack" -C "$safe/work" "bootstrap-g$sealed"
  phase="seal-upload-$sealed"
  session="9877201700"
- rc=0
- HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" upload "$pack" "$session" "$sealed" "$safe/asset-g$sealed.json" "$GITHUB_RUN_ID" >"$safe/upload-diagnostic.log" 2>&1 || rc=$?
- if ((rc)); then
-   grep -E '^Release diagnostic: (repository|validation|release-create|release-identity|asset-upload|asset-metadata|asset-readback|local-seal) (HTTP [1-5][0-9][0-9]|failed)$' "$safe/upload-diagnostic.log" >&4 || true
-   exit "$rc"
- fi
+ HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" upload "$pack" "$session" "$sealed" "$safe/asset-g$sealed.json" "$GITHUB_RUN_ID"
  phase="seal-index-$sealed"
  python - "$safe/asset-g$sealed.json" "$report/index.json" "$sealed" <<'PYINDEX'
 from pathlib import Path
