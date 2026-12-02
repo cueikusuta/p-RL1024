@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+root="$PWD"
+role="${LEAGUE_SPEED_ROLE:?}"
+[[ "$role" == actor || "$role" == learner ]]
+export LEAGUE_ACTOR_WIDTH=18 LEAGUE_PROD_ROUNDS=1 LEAGUE_WARM_ROUND=1
+[[ "${GITHUB_RUN_ATTEMPT:?}" == 1 ]]
+test "$(nproc)" -ge 4
+p1='' p2=''
+
+lab="$root/ci/g700-training-ab"
+near="$lab/near-onset"
+started=$SECONDS
+safe="$(mktemp -d "${RUNNER_TEMP:?}/g700-training-ab.XXXXXXXX")"
+phase=setup
+exec 3>&1 4>&2
+trap 'code=$?; for p in "$p1" "$p2"; do if [[ -n "$p" ]]; then kill "$p" 2>/dev/null || true; fi; done; if ((code)); then printf "G700 isolated training failed in %s (exit %s); no private data emitted.\n" "$phase" "$code" >&4; fi; rm -rf -- "$safe"' EXIT
+exec >"$safe/private.log" 2>&1
+[[ "${GITHUB_RUN_ATTEMPT:?}" = 1 && "${GITHUB_RUN_ID:?}" =~ ^[0-9]+$ && "${GITHUB_SHA:?}" =~ ^[a-f0-9]{40}$ ]]
+[[ "${1:?}" =~ ^rich$ && "${2:?}" =~ ^0$ ]]
+arm="$1"; rep="$2"
+token="${HANDOFF_TOKEN:?}"; unset HANDOFF_TOKEN
+test "$(nproc)" -ge 4
+cat >"$safe/askpass" <<'EOF'
+#!/bin/sh
+case "$1" in
+  *Username*) echo x-access-token;;
+  *Password*) printf '%s\n' "${HANDOFF_HTTP_TOKEN:?}";;
+  *) exit 1;;
+esac
+EOF
+chmod 700 "$safe/askpass"
+remote=https://github.com/cueikusuta/p-rl1024-handoff-private.git
+gs() {
+  GIT_ASKPASS="$safe/askpass" GIT_TERMINAL_PROMPT=0 HANDOFF_HTTP_TOKEN="$token" \
+    git -c credential.helper= -c http.followRedirects=false "$@"
+}
+pinned() {
+  mkdir "$1"
+  git -C "$1" init -q
+  gs -C "$1" fetch -q --depth=1 "$remote" "refs/heads/$2"
+  test "$(git -C "$1" rev-parse FETCH_HEAD)" = "$3"
+  git -C "$1" checkout -q --detach FETCH_HEAD
+}
+phase=plan
+mapfile -t launch <"$root/ci/g700-rich-parallel-launch.txt"
+[[ "${#launch[@]}" == 4 ]]
+read -r plan_ref plan_commit plan_digest <<<"${launch[0]}"
+read -r request_ref request_commit request_digest <<<"${launch[1]}"
+[[ "$plan_ref" =~ ^lab/g700-rich/plan-[a-z0-9-]+$ && "$request_ref" =~ ^lab/g700-rich/launch-[a-z0-9-]+$ ]]
+[[ "$plan_commit" =~ ^[a-f0-9]{40}$ && "$request_commit" =~ ^[a-f0-9]{40}$ && "$plan_digest" =~ ^[a-f0-9]{64}$ && "$request_digest" =~ ^[a-f0-9]{64}$ ]]
+pinned "$safe/plan-repo" "$plan_ref" "$plan_commit"
+pinned "$safe/request-repo" "$request_ref" "$request_commit"
+impl="$safe/plan-repo/g700-rich"
+plan="$safe/plan-repo/plan.json"
+request="$safe/request-repo/launch.json"
+printf '%s  %s\n' "$plan_digest" "$plan" "$request_digest" "$request" | sha256sum --quiet -c -
+python - "$plan" "$impl" <<'PYVERIFY'
+import hashlib,json,sys
+from pathlib import Path
+p=json.loads(Path(sys.argv[1]).read_bytes())
+root=Path(sys.argv[2])
+expected={'protocol.py','overlay.py','features.mjs','team.py','migrate.py'}
+assert set(p['implementation_sha256'])=={x.name for x in root.iterdir()}==expected
+for path,sha in p['implementation_sha256'].items():
+    assert hashlib.sha256((root/path).read_bytes()).hexdigest()==sha
+PYVERIFY
+perf=""
+if (( ${#launch[@]} >= 3 )); then
+ phase=performance-pin
+ read -r perf_ref perf_commit perf_digest <<<"${launch[2]}"
+ [[ "$perf_ref" =~ ^lab/g700-rich-perf/plan-[a-z0-9-]+$ && "$perf_commit" =~ ^[a-f0-9]{40}$ && "$perf_digest" =~ ^[a-f0-9]{64}$ ]]
+ pinned "$safe/perf" "$perf_ref" "$perf_commit"
+ printf '%s  %s\n' "$perf_digest" "$safe/perf/perf-plan.json" | sha256sum --quiet -c -
+ python - "$safe/perf" "$plan_digest" <<'PYPERF'
+import json,sys,hashlib
+from pathlib import Path
+root=Path(sys.argv[1])
+p=json.loads((root/'perf-plan.json').read_bytes())
+assert p['schema']=='g700-rich-speed-deploy-v2' and p['training_plan_sha256']==sys.argv[2]
+assert set(p['files'])=={'features.mjs','install.py','reuse_embedding.py','team.py','patch_validation.py','optimize_learner.py'}
+assert all(hashlib.sha256((root/'perf'/f).read_bytes()).hexdigest()==sha for f,sha in p['files'].items())
+v=p['vm']
+assert (v['matches'],v['updates'],v['state_checks'])==(1280,40,8)
+assert 0<v['candidate_ms']*5 <= v['base_ms']*4
+PYPERF
+ perf="$safe/perf/perf"
+fi
+phase=actor-addon-pin
+read -r addon_ref addon_commit addon_digest <<<"${launch[3]}"
+[[ "$addon_ref" =~ ^lab/g700-rich-perf/actor-addon-[a-z0-9-]+$ &&
+   "$addon_commit" =~ ^[a-f0-9]{40}$ && "$addon_digest" =~ ^[a-f0-9]{64}$ ]]
+pinned "$safe/options-addon" "$addon_ref" "$addon_commit"
+addon="$safe/options-addon/actor-addon"
+printf '%s  %s\n' "$addon_digest" "$addon/addon-plan.json" | sha256sum --quiet -c -
+python - "$addon" "$perf_digest" <<'PYADDON'
+from pathlib import Path
+import hashlib,json,sys
+root=Path(sys.argv[1])
+p=json.loads((root/'addon-plan.json').read_bytes())
+assert p['schema']=='g700-rich-speed-addon-actor-v1'
+assert p['requires_v4_plan_sha256']==sys.argv[2]
+assert set(p['files'])=={'compact-pipeline.py','frozen-battle-setup.py','native-policy-head.py'}
+assert all(hashlib.sha256((root/f).read_bytes()).hexdigest()==h for f,h in p['files'].items())
+v=p['verification']
+assert (v['matches'],v['updates'],v['state_checks'])==(1280,40,8)
+assert 0<v['candidate_ms']<v['reference_ms']
+PYADDON
+# Extend only the pilot horizon. Preserve the signed base plan and lineage digest.
+python - "$impl/protocol.py" <<'PYCONT'
+import sys
+from pathlib import Path
+p=Path(sys.argv[1])
+s=p.read_text()
+def replace(old,new):
+    global s
+    assert s.count(old)==1
+    s=s.replace(old,new)
+replace("assert p['start']<old['generation']<=p['target']", "assert p['start']<old['generation']<1000")
+replace("end=min(start+p['horizon'],p['target'])", """assert old is not None and 706<=start<1000
+    assert q.get('continuation')=='rich-production-g1000-v1'
+    end=start+p['horizon']""")
+replace("assert end<=p['target']", "assert p['target']<end<=1000")
+p.write_text(s)
+PYCONT
+export PYTHONPATH="$lab"
+python "$impl/protocol.py" choose "$plan" "$request" "$arm" "$rep" "$safe/pins.tsv" "$safe/state"
+read -r first end old_run old_commit old_workflow <"$safe/state"
+mkdir -p "$safe/work" "$safe/report" "$safe/refs"
+while read -r kind ref pin sha; do
+ phase="input-$kind"
+ store="$safe/refs/$kind"
+ pinned "$store" "$ref" "$pin"
+ case "$kind" in
+ engine)
+   cat "$store"/input/payload.part-* >"$safe/input.tar.gz"
+   members=(engine plan.json priority light-source portable actor-native-overlay.patch);;
+ oracle)
+   test -d "$store/return/lineage"
+   for ((j=first+1;j<=end;j++)); do test -f "$store/return/lineage/g$j.json"; done
+   continue;;
+ *)
+   HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" fetch "$safe/input.tar.gz" "$store/input/index.json"
+   members=("bootstrap-g$kind");;
+ esac
+ printf '%s  %s\n' "$sha" "$safe/input.tar.gz" | sha256sum --quiet -c -
+ if [[ "$kind" == "$first" && -z "$old_run" ]]; then
+   mkdir "$safe/original"
+   dest="$safe/original"
+ else dest="$safe/work"; fi
+ tar -xzf "$safe/input.tar.gz" -C "$dest" --no-same-owner --no-same-permissions "${members[@]}"
+ rm -- "$safe/input.tar.gz"
+done <"$safe/pins.tsv"
+phase=drivers
+engine="$safe/work/engine"
+portable="$safe/work/vm-portable-engine"
+test "$(git -C "$engine" rev-parse HEAD)" = 52db2cf0367579ee7f9b097a404649cdad47e903
+test -z "$(git -C "$engine" status --porcelain --untracked-files=no)"
+git clone --quiet --no-local --depth=1 "file://$engine" "$portable"
+git -C "$portable" apply --check "$safe/work/actor-native-overlay.patch"
+git -C "$portable" apply "$safe/work/actor-native-overlay.patch"
+# Exact original G700-era fork. No credentials sent to this public Git fetch.
+git init --quiet "$safe/public"
+git -C "$safe/public" -c credential.helper= -c http.followRedirects=false fetch --quiet --depth=1 https://github.com/cueikusuta/p-RL1024.git 3287f8b8ae6e75f4b54e989fe376bdb50351af38
+test "$(git -C "$safe/public" rev-parse FETCH_HEAD)" = 3287f8b8ae6e75f4b54e989fe376bdb50351af38
+mkdir "$safe/reference"
+python - "$safe/public" "$safe/reference" "$plan" <<'PY'
+from pathlib import Path
+import json,re,subprocess,sys
+for name in json.loads(Path(sys.argv[3]).read_bytes())['drivers_sha256']:
+ assert re.fullmatch(r'[a-zA-Z0-9_.-]+\.py',name)
+ source=subprocess.check_output(['git','-C',sys.argv[1],'show','FETCH_HEAD:ci/'+name])
+ (Path(sys.argv[2])/name).write_bytes(source.rstrip()+b'\n')
+PY
+drivers="$safe/drivers"
+python "$lab/patch.py" "$engine" "$portable" "$drivers" "$safe/reference" control "$plan"
+# Restore the verified public G700-era async receive and ordered learner.
+# Only mark the result as our isolated execution; don't alter the controller order.
+python - "$safe/reference/speed-chain-generation.py" "$drivers/speed-chain-generation.py" <<'PYPIPE'
+from pathlib import Path
+import sys
+s=Path(sys.argv[1]).read_text()
+assert s.count("'production_launched':True")==1
+s=s.replace("'production_launched':True","'production_launched':False")
+s=s.replace("'mode':'production-ten-hour-github'","'mode':'g700-rich-distributed-async-v1'")
+Path(sys.argv[2]).write_text(s)
+PYPIPE
+phase=rich-overlay
+if [[ -n "$perf" ]]; then
+ python "$impl/overlay.py" "$engine" "$perf/features.mjs" "$perf/team.py"
+ python "$impl/overlay.py" "$portable" "$perf/features.mjs" "$perf/team.py"
+ python "$perf/install.py" "$safe/work/portable/portable-native/portable-affine.cjs" "$portable/scripts/rnad/draft-deepsets-infer.mjs"
+ python "$perf/reuse_embedding.py" "$portable/scripts/rnad/draft-deepsets-infer.mjs" "$portable/scripts/rnad/shared_league_actor.mjs" "$portable/scripts/rnad/draft-rich-features.mjs"
+ python "$perf/patch_validation.py" "$engine/scripts/rnad/integrated_policy_v1.py"
+ python "$perf/optimize_learner.py" "$engine" "$drivers"
+ printf 'Using checked exact comprehensive speed v4.\n' >&3
+else
+ python "$impl/overlay.py" "$engine" "$impl/features.mjs" "$impl/team.py"
+ python "$impl/overlay.py" "$portable" "$impl/features.mjs" "$impl/team.py"
+fi
+if [[ "$role" == actor ]]; then
+ for method in compact-pipeline frozen-battle-setup native-policy-head; do
+  python "$addon/$method.py" "$portable"
+ done
+ printf 'Using checked exact comprehensive actor speed v5.\n' >&3
+fi
+export LEAGUE_RUNTIME="$safe/work" PYTHONPATH="$engine:$drivers:$lab" PYTHONDONTWRITEBYTECODE=1
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 LEAGUE_PROD_CPU=4
+export LEAGUE_SPEED_SHARD="${LEAGUE_SPEED_SHARD:-0}"
+export RNAD_LEARNER_BACKEND=parallel RNAD_PARALLEL_VECTOR=0 RNAD_PREP_CODEC=orjson RNAD_PREP_FAST_JSON=1 RNAD_LEARNER_JSON_CODEC=orjson
+cd "$engine"
+phase=checkpoint-prep
+prior_report="$safe/previous/report.json"
+initial="$safe/work/bootstrap-g$first"
+if [[ -n "$old_run" ]]; then
+ phase=checkpoint-ref
+ pinned "$safe/previous" "lab/g700-rich/run-$old_run/$arm-r$rep/g$first" "$old_commit"
+ phase=checkpoint-download
+ HANDOFF_HTTP_TOKEN="$token" python - "$root/ci" "$safe/resume.tar.gz" "$safe/previous/index.json" 3>&3 <<'PYRESUME'
+import http.client, sys, time, urllib.error
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from release_handoff import ensure_private, fetch
+import json
+dest,meta=map(Path,sys.argv[2:])
+pin=json.loads(meta.read_bytes())['release_asset']
+for attempt in range(3):
+    try:
+        ensure_private()
+        fetch(dest,pin)
+        break
+    except urllib.error.HTTPError as exc:
+        if exc.code not in {404,408,429,500,502,503,504} or attempt==2:
+            raise
+        code=exc.code
+    except (urllib.error.URLError,TimeoutError,ConnectionError,http.client.IncompleteRead):
+        if attempt==2:
+            raise
+        code='transport'
+    with open(3,'w',closefd=False) as log:
+        print(f"Retrying verified checkpoint read (attempt {attempt+2}/3; {code}).",file=log,flush=True)
+    time.sleep(2**attempt)
+PYRESUME
+ phase=checkpoint-extract
+ tar -xzf "$safe/resume.tar.gz" -C "$safe/work" --no-same-owner --no-same-permissions "bootstrap-g$first"
+ rm -- "$safe/resume.tar.gz"
+ phase=checkpoint-verify
+ set +e
+ python "$impl/protocol.py" resume "$plan" "$prior_report" "$initial" "$arm" "$rep" "$old_run" "$old_workflow" "$first" >"$safe/resumediag" 2>&1
+ rc=$?
+ set -e
+ if ((rc)); then
+  python - "$safe/resumediag" "$rc" >&4 <<'PYDEBUG'
+import re,sys
+from pathlib import Path
+t=Path(sys.argv[1]).read_text(errors='replace')
+frames=list(dict.fromkeys(re.findall(r'(protocol[.]py|shared_league_contract[.]py|serialization[.]py)", line ([0-9]+)',t)))
+kinds=[k for k in ('AssertionError','FileNotFoundError','RuntimeError','ModuleNotFoundError','PermissionError','OSError','ImportError','UnpicklingError','No such file','cannot open file') if k in t]
+print('Checkpoint preflight failed, exit',sys.argv[2],'; categories',kinds,'; frames',frames)
+PYDEBUG
+  exit "$rc"
+ fi
+ printf 'Exact private checkpoint verified; no training or writes.\n' >&3
+ exit 0
+fi
+exit 1
