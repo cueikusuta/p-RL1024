@@ -206,6 +206,42 @@ if [[ "$role" == actor ]]; then
  printf 'Using checked exact comprehensive actor speed v5.\n' >&3
 else
  python "$addon/battle-input-batch.py" "$engine"
+ python - "$engine/scripts/rnad/two_player.py" <<'PYTARGETGUARDS'
+from pathlib import Path
+import hashlib,sys
+p=Path(sys.argv[1])
+b=p.read_bytes()
+assert hashlib.sha256(b).hexdigest()=="a205bd94b8117968ce4003997f9cb339051fa9078178e49136f31cef1e7108db"
+s=b.decode()
+def rep(a,b):
+    global s
+    assert s.count(a)==1
+    s=s.replace(a,b)
+rep('import torch\n','import math\nimport torch\n')
+rep('    vhat = [0.0, 0.0]','''    limit = torch.finfo(torch.get_default_dtype()).max
+    def is_finite_scalar(value):
+        # Preserve the default-dtype narrowing check at extreme magnitudes.
+        return math.isfinite(value) and (
+            abs(value) <= limit or bool(torch.isfinite(torch.tensor(value)))
+        )
+
+    vhat = [0.0, 0.0]''')
+rep('''            not torch.isfinite(pi).all() or not torch.isfinite(magnet).all() or
+            torch.any(pi <= 0) or torch.any(magnet <= 0) or''',
+'''            # NaN/nonpositive entries fail strict positivity; +inf fails
+            # the unchanged normalization check below.
+            not torch.all(pi > 0) or not torch.all(magnet > 0) or''')
+rep('''        if not (torch.isfinite(torch.tensor(v)) and
+                abs(v) < 1e6):''',
+'''        if not (abs(v) < 1e6 and is_finite_scalar(v)):''')
+rep('''        if not torch.isfinite(q).all() or not torch.isfinite(
+            torch.tensor(value_target)):''',
+'''        if not torch.isfinite(q).all() or not is_finite_scalar(value_target):''')
+compile(s,str(p),"exec")
+assert hashlib.sha256(s.encode()).hexdigest()=="5c3f1c87f9eb90053c502841e92633b804615c31d87455c487d3d5bdcbcbbc6e"
+p.write_bytes(s.encode())
+PYTARGETGUARDS
+ printf 'Using checked exact comprehensive target scalar guards.\n' >&3
  printf 'Using checked exact comprehensive packed Battle replay.\n' >&3
 fi
 export LEAGUE_RUNTIME="$safe/work" PYTHONPATH="$engine:$drivers:$lab" PYTHONDONTWRITEBYTECODE=1
