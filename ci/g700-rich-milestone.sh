@@ -45,7 +45,7 @@ p=json.loads(Path(sys.argv[1]).read_bytes())
 assert p['schema']=='g700-rich-milestone-eval-v1'
 assert p['cohort']=={'first':918560000,'pairs_per_slice':1024,'slices':4}
 generation=p['generation']
-assert type(generation) is int and generation in (700,800,900,1000)
+assert type(generation) is int and 700<=generation<=2000 and generation%100==0
 n=p['cohort']['pairs_per_slice']
 assert len(p['cells'])==8 and {x['id'] for x in p['cells']}=={f'{o}-s{i}' for o in ('aq','basic') for i in range(4)}
 rows=[x for x in p['cells'] if x['id']==sys.argv[2]]

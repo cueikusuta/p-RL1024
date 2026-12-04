@@ -76,13 +76,21 @@ def bootstrap(original,dst,plan,arm,rep,g693=None,g699=None):
         repin(dst)
     pins(dst)
 
-def next_bootstrap(previous,result,out,arm):
+def next_bootstrap(previous,result,out,arm,*,rich_g2000=False):
     from scripts.rnad import shared_league_handoff as h
     pins(previous)
     ctx=load(previous/'continuation-context.json')
     if ctx['schema']!=h.ARTIFACT_SCHEMA or ctx['new_budget_phase']!='G1000 user-authorized continuation':
         raise ValueError('Wrong input continuation metadata')
     source=Path(h.__file__).read_text()
+    if rich_g2000:
+        generation=load(previous/'generation-manifest.json')['generation']
+        if arm!='rich' or type(generation) is not int or not 1000<=generation<2000:
+            raise ValueError('Unapproved rich continuation boundary')
+        old='_assert(new_gen <= 1000, "Bounded research generation exceeded")'
+        if hashlib.sha256(source.encode()).hexdigest()!='35e541f06345dc2ce11d0d4bdd0df268eca2d3e173a19a0fd884cbc9e9026245' or source.count(old)!=1:
+            raise ValueError('Unrecognized pinned handoff engine')
+        source=source.replace(old,'_assert(1000 < new_gen <= 2000, "Bounded research generation exceeded")')
     needle='expected_run = 44897382403 if combined else 44318145987'
     if source.count(needle)!=1: raise ValueError('Unexpected handoff continuation boundary')
     source=source.replace(needle,'expected_run = pinned_context["source_run_id"] if context == pinned_context else (44897382403 if combined else 44318145987)')
@@ -109,8 +117,9 @@ if __name__=='__main__':
     n=s.add_parser('next')
     for key in ('previous','result','out'):n.add_argument(key,type=Path)
     n.add_argument('arm')
+    n.add_argument('--rich-g2000',action='store_true')
     o=a.parse_args()
     if o.verb=='initial':
         bootstrap(o.original,o.dst,load(o.plan),o.arm,o.rep,o.g693,o.g699)
     else:
-        next_bootstrap(o.previous,o.result,o.out,o.arm)
+        next_bootstrap(o.previous,o.result,o.out,o.arm,rich_g2000=o.rich_g2000)

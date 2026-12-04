@@ -108,8 +108,8 @@ assert (v['matches'],v['updates'],v['state_checks'])==(1280,40,8)
 assert 0<v['candidate_ms']<v['reference_ms']
 PYADDON
 # Extend only the pilot horizon. Preserve the signed base plan and lineage digest.
-python - "$impl/protocol.py" <<'PYCONT'
-import sys
+python - "$impl/protocol.py" "$request" <<'PYCONT'
+import json,sys
 from pathlib import Path
 p=Path(sys.argv[1])
 s=p.read_text()
@@ -117,11 +117,13 @@ def replace(old,new):
     global s
     assert s.count(old)==1
     s=s.replace(old,new)
-replace("assert p['start']<old['generation']<=p['target']", "assert p['start']<old['generation']<1000")
-replace("end=min(start+p['horizon'],p['target'])", """assert old is not None and 706<=start<1000
-    assert q.get('continuation')=='rich-production-g1000-v1'
+mode=json.loads(Path(sys.argv[2]).read_bytes())['continuation']
+lower,limit={'rich-production-g1000-v1':(706,1000),'rich-production-g2000-v1':(1000,2000)}[mode]
+replace("assert p['start']<old['generation']<=p['target']", f"assert type(old['generation']) is int and {lower}<=old['generation']<{limit}")
+replace("end=min(start+p['horizon'],p['target'])", f"""assert old is not None and {lower}<=start<{limit}
+    assert type(q['end']) is int and q.get('continuation')=={mode!r}
     end=start+p['horizon']""")
-replace("assert end<=p['target']", "assert p['target']<end<=1000")
+replace("assert end<=p['target']", f"assert {lower}<end<={limit}")
 p.write_text(s)
 PYCONT
 export PYTHONPATH="$lab"
@@ -296,7 +298,14 @@ else
  python "$impl/migrate.py" "$initial"
 fi
 # Only a resume, one verified trial generation. No official production lineage writes.
-[[ -n "$old_run" ]] && (( first>=706 && end==first+1 && end<=1000 ))
+[[ -n "$old_run" ]]
+(( first>=706 && end==first+1 && end<=2000 ))
+prepare_args=()
+upload_mode=upload
+if (( first>=1000 )); then
+ prepare_args=(--rich-g2000)
+ upload_mode=upload-rich-g2000
+fi
 relay="$root/ci/g700-rich-parallel-relay.py"
 [[ "$LEAGUE_RELAY_RELEASE_ID" =~ ^[1-9][0-9]{3,15}$ ]]
 printf '%s  %s
@@ -364,7 +373,7 @@ start,bar=v['dispatch_ms'],v['strict_barrier_ms']
 print(f"Rich async timeline: {int(v['active_elapsed_s'])} s compute, first update {(t[0]['updated_ms']-start)/1000:.1f} s, all receipts {(bar-start)/1000:.1f} s, {sum(x['updated_ms']<bar for x in t)} updates before final receipt, 4 learner workers.")
 PYTIME
  phase="verify-$g"
- python "$lab/prepare.py" next "$input" "$work/output" "$next" "$arm"
+ python "$lab/prepare.py" next "$input" "$work/output" "$next" "$arm" "${prepare_args[@]}"
  printf '%s  %s\n' 9e88c742e52c9f7ab30cdf3a1651ef0e5787e98da33205fdc95a2297eee0dc19 "$lab/verify_generation.py" | sha256sum --quiet -c -
  cat >"$safe/verify-generation-ordered.py" <<'PYORDEREDSEAL'
 """Summarize strictly verified train receipts; no individual matches leave scratch."""
@@ -467,7 +476,7 @@ PYORDEREDSEAL
  tar -czf "$pack" -C "$safe/work" "bootstrap-g$sealed"
  phase="seal-upload-$sealed"
  session="9877201700"
- HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" upload "$pack" "$session" "$sealed" "$safe/asset-g$sealed.json" "$GITHUB_RUN_ID"
+ HANDOFF_HTTP_TOKEN="$token" python "$root/ci/release_handoff.py" "$upload_mode" "$pack" "$session" "$sealed" "$safe/asset-g$sealed.json" "$GITHUB_RUN_ID"
  phase="seal-index-$sealed"
  python - "$safe/asset-g$sealed.json" "$report/index.json" "$sealed" <<'PYINDEX'
 from pathlib import Path

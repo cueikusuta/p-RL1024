@@ -74,11 +74,12 @@ def fetch(dest, pin):
         if written: dest.unlink(missing_ok=True)
         raise
 
-def upload(archive, session, generation, output, run):
+def upload(archive, session, generation, output, run, *, rich_g2000=False):
     stage("repository")
     ensure_private()
     stage("validation")
-    if not re.fullmatch(r"[0-9]{10}",session) or not 601<=generation<=1000 or not 0<int(run)<2**53:
+    allowed=(session=="9877201700" and 1001<=generation<=2000) if rich_g2000 else 601<=generation<=1000
+    if not re.fullmatch(r"[0-9]{10}",session) or not allowed or not 0<int(run)<2**53:
         raise RuntimeError("unexpected window identifiers")
     if not 0<archive.stat().st_size<=MAX:
         raise RuntimeError("archive larger than reserve")
@@ -106,8 +107,9 @@ def upload(archive, session, generation, output, run):
     with output.open("x") as f: json.dump(pin,f)
 
 def main():
-    if sys.argv[1]=="upload" and len(sys.argv)==7:
-        upload(Path(sys.argv[2]),sys.argv[3],int(sys.argv[4]),Path(sys.argv[5]),sys.argv[6])
+    if sys.argv[1] in ("upload","upload-rich-g2000") and len(sys.argv)==7:
+        upload(Path(sys.argv[2]),sys.argv[3],int(sys.argv[4]),Path(sys.argv[5]),sys.argv[6],
+               rich_g2000=sys.argv[1]=="upload-rich-g2000")
     elif sys.argv[1]=="fetch" and len(sys.argv)==4:
         ensure_private()
         pin=json.loads(Path(sys.argv[3]).read_bytes())
