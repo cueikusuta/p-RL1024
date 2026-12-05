@@ -205,6 +205,15 @@ if [[ "$role" == actor ]]; then
  for method in compact-pipeline frozen-battle-setup native-policy-head; do
   python "$addon/$method.py" "$portable"
  done
+  python - "$portable/scripts/rnad/shared_league_actor.mjs" <<'PYACTORSUPPORT'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text(encoding="utf-8")
+needle="const softmax=softmaxRnad;"
+assert s.count(needle)==1 and "function ensureActorPolicySupport" not in s
+p.write_text(s.replace(needle,"const RNAD_MIN_SUPPORT = 2 ** -1022;\nfunction ensureActorPolicySupport(policy) {\n  if (!policy.some(x => x < RNAD_MIN_SUPPORT)) return policy;\n  if (policy.some(x => !Number.isFinite(x) || x < 0)) throw new TypeError('Invalid actor policy');\n  const supported = policy.map(x => Math.max(x, RNAD_MIN_SUPPORT));\n  const total = supported.reduce((sum, x) => sum + x, 0);\n  return supported.map(x => x / total);\n}\nconst softmax = logits => ensureActorPolicySupport(softmaxRnad(logits));"),encoding="utf-8")
+PYACTORSUPPORT
  printf 'Using checked exact comprehensive actor speed v5.\n' >&3
 else
  python "$addon/battle-input-batch.py" "$engine"
@@ -243,6 +252,18 @@ compile(s,str(p),"exec")
 assert hashlib.sha256(s.encode()).hexdigest()=="5c3f1c87f9eb90053c502841e92633b804615c31d87455c487d3d5bdcbcbbc6e"
 p.write_bytes(s.encode())
 PYTARGETGUARDS
+ python - "$drivers/league_probability_precision.py" <<'PYLEARNERSUPPORT'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text(encoding="utf-8")
+old="        return _widened_if_positive(torch.softmax(logits, -1, dtype=torch.float64))"
+new="        wide = torch.softmax(logits, -1, dtype=torch.float64)\n        tiny = torch.finfo(torch.float64).tiny\n        # Preserve ordinary rows and existing float64-positive fallbacks verbatim.\n        # Subnormal probabilities can make the inverse ratio overflow as well.\n        if torch.any(wide < tiny):\n            supported = wide.clamp_min(tiny)\n            wide = supported / supported.sum(dim=-1, keepdim=True)\n        return _widened_if_positive(wide)"
+assert s.count(old)==1 and s.count("torch.count_nonzero(ordinary) != ordinary.numel()")==2
+s=s.replace(old,new)
+compile(s,str(p),"exec")
+p.write_text(s,encoding="utf-8")
+PYLEARNERSUPPORT
  printf 'Using checked exact comprehensive target scalar guards.\n' >&3
  printf 'Using checked exact comprehensive packed Battle replay.\n' >&3
 fi
