@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         cell: [aq-s0, aq-s1, aq-s2, aq-s3, basic-s0, basic-s1, basic-s2, basic-s3]
     steps:
