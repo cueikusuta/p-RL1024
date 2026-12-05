@@ -1,108 +1,30 @@
 #!/usr/bin/env bash
+# Scope: reproduce four G1101 shards without any optimizer update or seal.
 set -Eeuo pipefail
 umask 077
-safe="$(mktemp -d "${RUNNER_TEMP:?}/bench21.XXXXXXXX")"
-phase=setup
-trap 'code=$?; if (( code != 0 )); then printf "Hosted league failed during %s. No private data emitted.\n" "$phase" >&4; fi; rm -rf -- "$safe"' EXIT
-token="${HANDOFF_TOKEN:?}"; unset HANDOFF_TOKEN
-exec 3>&1 4>&2
-trap 'printf "Hosted stage %s failed at script line %s.\n" "$phase" "$LINENO" >&4' ERR
-exec >"$safe/private.log" 2>&1
-relay_pid=''
-sim_pid=''
-clean() {
-  for pid in "$relay_pid" "$sim_pid"; do
-    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
-  done
-}
-trap 'code=$?; clean; if (( code != 0 )); then printf "Isolated league failed during %s. No private data emitted.\n" "$phase" >&4; fi; rm -rf -- "$safe"' EXIT
-started_ms="$(date +%s%3N)"
-await_both() {
-  local finished code=0
-  wait -n -p finished "$relay_pid" "$sim_pid" || code=$?
-  if (( code == 0 )); then
-    if [[ "$finished" == "$sim_pid" ]]; then wait "$relay_pid" || code=$?; else wait "$sim_pid" || code=$?; fi
-  fi
-  if (( code != 0 )); then grep -E '^Relay diagnostic: [A-Za-z]+ HTTP [0-9]+ line [0-9]+$' "$safe/private.log" >&4 || true; return "$code"; fi
-  relay_pid=''; sim_pid=''
-}
-here="$PWD/ci"
-cat > "$safe/askpass" <<'EOF'
-#!/bin/sh
-case "$1" in
-  *Username*) echo x-access-token;;
-  *Password*) printf '%s\n' "${HANDOFF_HTTP_TOKEN:?}";;
-  *) exit 1;;
-esac
-EOF
-chmod 700 "$safe/askpass"
-remote=https://github.com/cueikusuta/p-rl1024-handoff-private.git
-gs() {
-  GIT_ASKPASS="$safe/askpass" GIT_TERMINAL_PROMPT=0 HANDOFF_HTTP_TOKEN="$token" \
-   git -c credential.helper= -c http.followRedirects=false "$@"
-}
-phase=input
-read -r session g pin source started deadline initial used < <(python - "$1" <<'PY'
-import json,re,sys,time
-a=json.load(open(sys.argv[1]))
-assert set(a)=={'session','generation','input','input_ref','start','deadline','initial','bytes'}
-s,g,p,r,st,end,i,b=(a[k] for k in ('session','generation','input','input_ref','start','deadline','initial','bytes'))
-assert re.fullmatch(r'[0-9]{10}',s) and re.fullmatch(r'[a-f0-9]{40}',p)
-assert all(type(x)is int for x in (g,st,end,i,b)) and i<=g<i+100 and 445<=i<999 and 0<=b<1900*1024**2
-assert end-st==36000 and g==511
-expected=f'ghlong/{s}/g{g}/input'
-assert r==expected or (g==i and b==0 and re.fullmatch(r'ghprod/[0-9]{10}/g'+str(g)+r'/input',r))
-print(s,g,p,r,st,end,i,b)
-PY
-)
-run_id="${GITHUB_RUN_ID:?}"
-mkdir -p "$safe/work"
-git init -q "$safe/boot"
-gs -C "$safe/boot" fetch -q --depth=1 "$remote" "refs/heads/$source"
-test "$(git -C "$safe/boot" rev-parse FETCH_HEAD)" = "$pin"
-git -C "$safe/boot" checkout -q --detach FETCH_HEAD
-cat "$safe"/boot/input/boot.part-* > "$safe/boot.tar.gz"
-python - "$safe" "$g" <<'PY'
-import hashlib,json,sys
+[[ "${GITHUB_REPOSITORY:?}" == cueikusuta/p-RL1024 && "${GITHUB_RUN_ATTEMPT:?}" == 1 ]]
+[[ "${GITHUB_REF:?}" == refs/heads/perf/league-private-handoff-synthetic-20261127 ]]
+[[ "$#" == 1 && "$1" == ci/longprod-dispatch.json ]]
+printf '%s  %s\n' '7d8ebd08c4af8c38bbb7647fba4f33d0881c27887a6047bf8ab08773eaf0e5c2' ci/g700-rich-parallel-launch.txt 'd0fdbf68f61d64db6638c70186464ba62eb57f6626565c5423a2a81a94bdf226' ci/g700-rich-parallel-runner.sh | sha256sum --status -c -
+spool="$(mktemp -d "${RUNNER_TEMP:?}/league-rnad-verify.XXXXXXXX")"
+trap 'rm -rf -- "$spool"' EXIT
+python3 - "$spool" <<'PYBUILD'
+from hashlib import sha256
 from pathlib import Path
-d=Path(sys.argv[1]);i=json.loads((d/'boot/input/index.json').read_text())
-assert i['generation']==int(sys.argv[2]) and i['parts']==len(list((d/'boot/input').glob('boot.part-*')))
-with (d/'boot.tar.gz').open('rb') as f: assert hashlib.file_digest(f,'sha256').hexdigest()==i['sha256']
-PY
-tar -xzf "$safe/boot.tar.gz" -C "$safe/work" --no-same-owner --no-same-permissions "bootstrap-g$g"
-git init -q "$safe/actor"
-gs -C "$safe/actor" fetch -q --depth=1 "$remote" refs/heads/bench20/1795784311/input
-test "$(git -C "$safe/actor" rev-parse FETCH_HEAD)" = 8703a0fa1c07c941f6c49a2153dbe3d4a336f0dd
-git -C "$safe/actor" checkout -q --detach FETCH_HEAD
-cat "$safe"/actor/input/payload.part-* > "$safe/actor.tar.gz"
-printf '%s  %s\n' d6734bbb5c5afbc6d65c22b67d9a24aca6c8d8553551ceb71b5766d8eab69835 "$safe/actor.tar.gz" | sha256sum --quiet -c -
-tar -xzf "$safe/actor.tar.gz" -C "$safe/work" --no-same-owner --no-same-permissions engine plan.json priority light-source portable actor-native-overlay.patch
-test "$(git -C "$safe/work/engine" rev-parse HEAD)" = 52db2cf0367579ee7f9b097a404649cdad47e903
-git clone --quiet --no-local --depth=1 "file://$safe/work/engine" "$safe/work/vm-portable-engine"
-git -C "$safe/work/vm-portable-engine" apply --check "$safe/work/actor-native-overlay.patch"
-git -C "$safe/work/vm-portable-engine" apply "$safe/work/actor-native-overlay.patch"
-export LEAGUE_RUNTIME="$safe/work" PYTHONPATH="$safe/work/engine:$here" PYTHONDONTWRITEBYTECODE=1
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export RNAD_LEARNER_BACKEND=parallel RNAD_PARALLEL_VECTOR=0 RNAD_PREP_CODEC=orjson RNAD_PREP_FAST_JSON=1 RNAD_LEARNER_JSON_CODEC=orjson
-cd "$safe/work/engine"
-printf 'Pinned speed test input checked; no production update.\n' >&3
-
-
-
-phase=inspect
-mkdir "$safe/inspect"
-for p in integrated_policy_v1.py neural.py two_player.py shared_league_batched.py; do
-  source="$safe/work/engine/scripts/rnad/$p"
-  [[ -f "$source" && ! -L "$source" ]]
-  size="$(stat -c %s "$source")"
-  (( size > 0 && size <= 524288 ))
-  cp -- "$source" "$safe/inspect/$p"
-done
-(cd "$safe/inspect" && sha256sum *.py > SHA256SUMS)
-git init -q "$safe/inspect"
-git -C "$safe/inspect" add -- .
-git -C "$safe/inspect" -c user.name=league-runner -c user.email=league-runner@users.noreply.github.com commit -qm 'Pin frozen learner code for private profiling'
-ref="refs/heads/ghspeed-code/$run_id"
-gs -C "$safe/inspect" push -q "$remote" "HEAD:$ref"
-test "$(gs -C "$safe/inspect" ls-remote --heads "$remote" "$ref" | cut -f1)" = "$(git -C "$safe/inspect" rev-parse HEAD)"
-printf 'Frozen learner source verified privately; no training or records created.\n' >&3
+import sys
+src=Path("ci/g700-rich-parallel-runner.sh").read_bytes()
+assert sha256(src).hexdigest()=="d0fdbf68f61d64db6638c70186464ba62eb57f6626565c5423a2a81a94bdf226"
+s=src.decode("utf-8")
+cut="\nprepare_args=()\n"
+assert s.count(cut)==1
+d=Path(sys.argv[1])
+tail="\n# Diagnostic only: no relay, optimizer, checkpoint or push code below this line.\n(( first==1100 && end==1101 ))\n[[ \"$old_run\" == 47439138353 && \"$old_commit\" =~ ^[a-f0-9]{40}$ ]]\n[[ \"${DIAG_SPOOL:?}\" == \"$RUNNER_TEMP\"/league-rnad-verify.* && -d \"$DIAG_SPOOL\" && ! -L \"$DIAG_SPOOL\" ]]\nphase=diagnostic-plan\nwork=\"$safe/work/diagnostic-g1100\"\nmkdir -p \"$work/cloud\"\npython \"$drivers/long_state.py\" plan \"$initial\" \"$safe/work/plan.json\" \"$work/plan.json\" 1100 47448735644\npython \"$drivers/speed-priority.py\" \"$work/plan.json\" \"$engine\"\nif [[ \"$role\" == actor ]]; then\n  phase=diagnostic-actor\n  for shard in 12 13 15 1; do\n    dest=\"$DIAG_SPOOL/shard-$shard\"\n    [[ ! -e \"$dest\" ]]\n    LEAGUE_SPEED_SHARD=\"$shard\" timeout --kill-after=3s 55s python -u \"$drivers/parallel-prod-actor.py\" \"$work/plan.json\" \"$dest\" 0\n  done\n  printf 'Diagnostic: four actor shards simulated locally.\\n' >&3\n  exit 0\nfi\nphase=diagnostic-verifier\npython \"$DIAG_VERIFY\" \"$work/plan.json\" \"$initial/generation-manifest.json\" \"$DIAG_SPOOL\" \"$work\" 3>&3\n"
+verifier="import json, os, re, sys\nfrom pathlib import Path\nfrom speed_profile_receive import verify_packet\nplan_path,manifest_path,spool,work=(Path(v) for v in sys.argv[1:])\nplan=json.loads(plan_path.read_bytes()); manifest=json.loads(manifest_path.read_bytes())\nassert plan['generation']==manifest['generation']==1100\nrows={item['task']:item for item in plan['packets']}\nexpected_patterns={'Illegal Actor behavior/magnet probability/value':'actor-probability-or-value','Invalid public versioned battle feature/action tensor':'battle-tensor','Invalid authoritative draft public candidate tensor':'draft-tensor','Invalid canonical public selection 60 candidate contract':'selection-tensor','Incomplete accepted 3-phase timeline':'timeline','Incomplete accepted phase coverage':'phase-coverage','Different accepted action or policy support':'audit-action-policy','Different retained draft support':'audit-draft-policy','Audit provenance differs from accepted match':'audit-provenance'}\naccepted=0; seen=set()\nreport= lambda s: print(s,file=open(3,'w',closefd=False),flush=True)\n(work/'matches').mkdir()\n(work/'detailed').mkdir()\nfor i in (12,13,15,1):\n    here=spool/f'shard-{i}'/'packets'\n    receipts=sorted(here.glob('*.json'))\n    assert receipts\n    for rec in receipts:\n        task=rec.stem\n        assert re.fullmatch(r'[a-zA-Z0-9_-]{1,100}',task) and task in rows and task not in seen\n        seen.add(task)\n        try:\n            proof=verify_packet(task,rows[task],manifest,plan,rec.read_bytes(),(here/(task+'.zst')).read_bytes(),work)\n            assert len(proof)==8\n            accepted+=1\n        except ValueError as err:\n            reason='json-decode' if isinstance(err,json.JSONDecodeError) else expected_patterns.get(str(err),'unclassified-value') if type(err) is ValueError else 'unclassified-value'\n            report('Diagnostic: rejected packet category '+reason+'.')\n            sys.exit(9)\nreport(f'Diagnostic: {accepted} packets passed; sample does not reproduce failure.')\n"
+compile(verifier,'verify.py','exec')
+(d/'runner.sh').write_text(s.split(cut)[0]+tail,encoding='utf-8')
+(d/'verify.py').write_text(verifier,encoding='utf-8')
+PYBUILD
+bash -n "$spool/runner.sh"
+export DIAG_SPOOL="$spool" DIAG_VERIFY="$spool/verify.py"
+LEAGUE_SPEED_ROLE=actor LEAGUE_SPEED_SHARD=0 timeout --kill-after=3s 255s bash "$spool/runner.sh" rich 0
+LEAGUE_SPEED_ROLE=learner LEAGUE_SPEED_SHARD=0 timeout --kill-after=3s 60s bash "$spool/runner.sh" rich 0
