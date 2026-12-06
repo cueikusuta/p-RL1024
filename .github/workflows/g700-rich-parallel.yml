@@ -3,6 +3,21 @@ on:
   push:
     branches: [perf/league-private-handoff-synthetic-20261127]
     paths: [ci/g700-rich-parallel-launch.txt]
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [smoke, advance]
+        required: true
+      parent_run:
+        type: string
+        required: true
+      request_pin:
+        type: string
+        required: false
+env:
+  LEAGUE_REQUEST_PIN: ${{ inputs.request_pin }}
+  LEAGUE_PARENT_RUN: ${{ inputs.parent_run }}
 permissions:
   contents: read
 concurrency:
@@ -10,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   plan:
-    if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1
+    if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1 && github.ref == 'refs/heads/perf/league-private-handoff-synthetic-20261127' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'advance'))
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
@@ -28,7 +43,7 @@ jobs:
     needs: [plan]
     outputs:
       release_id: ${{ steps.relay.outputs.release_id }}
-    if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1
+    if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1 && github.ref == 'refs/heads/perf/league-private-handoff-synthetic-20261127' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'advance'))
     environment: league-synthetic-handoff
     runs-on: ubuntu-24.04
     timeout-minutes: 44
@@ -71,6 +86,11 @@ jobs:
           owner: cueikusuta
           repositories: p-rl1024-handoff-private
           permission-contents: write
+      - name: Claim a single native generation before preparing relay
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}
+        run: node ci/g700-native-handoff.mjs claim
       - name: prepare
         id: relay
         env:
@@ -83,7 +103,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
-    if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1
+    if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1 && github.ref == 'refs/heads/perf/league-private-handoff-synthetic-20261127' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'advance'))
     environment: league-synthetic-handoff
     runs-on: ubuntu-24.04
     timeout-minutes: 44
@@ -145,7 +165,7 @@ jobs:
         run: bash ci/g700-rich-parallel-runner.sh rich 0
   learner:
     needs: [plan, prepare]
-    if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1
+    if: github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1 && github.ref == 'refs/heads/perf/league-private-handoff-synthetic-20261127' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'advance'))
     environment: league-synthetic-handoff
     runs-on: ubuntu-24.04
     timeout-minutes: 44
@@ -206,7 +226,7 @@ jobs:
         run: bash ci/g700-rich-parallel-runner.sh rich 0
   cleanup:
     needs: [plan, prepare, actor, learner]
-    if: always() && github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1
+    if: always() && github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1 && github.ref == 'refs/heads/perf/league-private-handoff-synthetic-20261127' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'advance'))
     environment: league-synthetic-handoff
     runs-on: ubuntu-24.04
     timeout-minutes: 44
@@ -254,3 +274,57 @@ jobs:
           LEAGUE_RELAY_RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
           HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}
         run: bash ci/g700-rich-parallel-control.sh cleanup
+  native-next:
+    needs: [plan, prepare, actor, learner, cleanup]
+    if: ${{ success() && github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1 && github.ref == 'refs/heads/perf/league-private-handoff-synthetic-20261127' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'advance')) }}
+    environment: league-synthetic-handoff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Normalize the signing PEM to PKCS8 without logging it
+        id: pem
+        env:
+          RAW_HANDOFF_PEM: ${{ secrets.LEAGUE_HANDOFF_APP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, subprocess
+          pem = os.environ.pop("RAW_HANDOFF_PEM").strip().lstrip("\ufeff").strip()
+          pem = pem.replace("\\r\\n", "\n").replace("\\n", "\n")
+          m = re.search(r"-----BEGIN (RSA PRIVATE KEY|PRIVATE KEY)-----[\s\S]+?-----END \1-----", pem)
+          if not m:
+              raise SystemExit("Signing secret does not contain a complete private-key PEM.")
+          p = subprocess.run(["openssl", "pkcs8", "-topk8", "-nocrypt", "-outform", "PEM"],
+              input=m.group(0).encode()+b"\n", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+          if p.returncode:
+              raise SystemExit("Signing secret does not decode as an unencrypted private key.")
+          key = p.stdout.decode("ascii").rstrip("\n")
+          mask = lambda s: s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print("::add-mask::"+mask(key), flush=True)
+          for line in key.splitlines()[1:-1]:
+              print("::add-mask::"+mask(line), flush=True)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write("HANDOFF_NORMALIZED_PEM<<HANDOFF_APP_PEM_END\n"+key+"\nHANDOFF_APP_PEM_END\n")
+          PY
+      - name: Mint scoped short-lived token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: scoped
+        with:
+          client-id: ${{ vars.LEAGUE_HANDOFF_APP_CLIENT_ID }}
+          private-key: ${{ steps.pem.outputs.HANDOFF_NORMALIZED_PEM }}
+          owner: cueikusuta
+          repositories: p-rl1024-handoff-private
+          permission-contents: write
+      - name: Verify the seal and request at most one next generation
+        env:
+          LEAGUE_NATIVE_CANARY_STOP: '1372'
+          GITHUB_TOKEN: ${{ github.token }}
+          HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}
+        run: node ci/g700-native-handoff.mjs sender
