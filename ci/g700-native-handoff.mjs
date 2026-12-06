@@ -119,6 +119,21 @@ async function createOnce(api,ref,computeCommit){
   return c;
 }
 
+export async function capacityState(api,runId,{pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
+  const statuses=['queued','in_progress','waiting','requested','pending'];
+  for(const delay of [0,400,900,1700,3200,5000,7500]){
+    if(delay)await pause(delay);
+    const groups=await Promise.all(statuses.map(status=>api(REPO,'GET','/actions/runs?status='+status+'&per_page=50')));
+    // A positive competing run is sufficient to stop. An apparently empty but
+    // inconsistent count is never consent to dispatch, even after all retries.
+    if(groups.some(x=>Array.isArray(x?.workflow_runs)&&x.workflow_runs.some(r=>positiveInt(r?.id)&&r.id!==runId)))
+      return 'CAPACITY_OCCUPIED';
+    if(groups.every(x=>Array.isArray(x?.workflow_runs)&&Number.isSafeInteger(x.total_count)
+      &&x.total_count===x.workflow_runs.length&&x.workflow_runs.every(r=>r?.id===runId)))return 'CAPACITY_CLEAR';
+  }
+  fail('incomplete capacity snapshot');
+}
+
 export async function sender({api,runId,head,pin,planDigest,canaryStop=STOP}){
   const [run,j,live,req]=await Promise.all([api(REPO,'GET','/actions/runs/'+runId),
     api(REPO,'GET','/actions/runs/'+runId+'/jobs?per_page=50'),getRef(api,REPO,BRANCH),
@@ -131,10 +146,7 @@ export async function sender({api,runId,head,pin,planDigest,canaryStop=STOP}){
   if(n>=canaryStop)return 'NATIVE_CANARY_COMPLETE';
   const generation=n+1;
   const ref='lab/g700-rich/launch-continuous-g'+generation+'-a1';
-  const statuses=['queued','in_progress','waiting','requested','pending'];
-  const others=await Promise.all(statuses.map(status=>api(REPO,'GET','/actions/runs?status='+status+'&per_page=50')));
-  requireTrue(others.every(x=>x.total_count===x.workflow_runs.length),'incomplete capacity snapshot');
-  if(others.some(r=>r.workflow_runs.some(x=>x.id!==runId)))return 'CAPACITY_OCCUPIED';
+  if(await capacityState(api,runId)==='CAPACITY_OCCUPIED')return 'CAPACITY_OCCUPIED';
   const next=compact({...req,end:generation,resume:{'rich-r0':{run:runId,commit:seal,workflow:head,generation:n}}});
   const dispatch=compact({schema:'league-native-dispatch-v1',generation,parentRun:runId,parentHead:head,requestDigest:hash(next)});
   const nativeCommit=await createOnce(api,ref,()=>commitOnly(api,pin.commit,[['launch.json',next],

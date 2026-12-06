@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {parsePin,makeApi,sender,executionClaim,proveClaimRunnerIdentity} from '../ci/g700-native-handoff.mjs';
+import {parsePin,makeApi,sender,executionClaim,proveClaimRunnerIdentity,capacityState} from '../ci/g700-native-handoff.mjs';
 const P='cueikusuta/p-RL1024', V='cueikusuta/p-rl1024-handoff-private';
 const B='perf/league-private-handoff-synthetic-20261127', W='.github/workflows/g700-rich-parallel.yml';
 const sha=(ch,n=40)=>ch.repeat(n), plan=sha('a',64), sha256=s=>createHash('sha256').update(s).digest('hex');
@@ -159,4 +159,27 @@ test('live claim succeeds without the denied Actions REST route; atomic anti-dup
   const opts={api,runId,head,pin,parentRun:b.runId,planDigest:plan,runner};
   assert.equal(await executionClaim(opts),'NATIVE_EXECUTION_CLAIMED');
   await assert.rejects(executionClaim(opts),/duplicate generation/);
+});
+
+test('a transient incomplete capacity inventory retries reads rather than opening the dispatch gate',async()=>{
+  let calls=0;
+  const waits=[];
+  const state=await capacityState(async()=>{
+    const round=Math.floor(calls++/5);
+    return round<2?{total_count:1,workflow_runs:[]}:{total_count:1,workflow_runs:[{id:772}]};
+  },772,{pause:async m=>waits.push(m)});
+  assert.equal(state,'CAPACITY_CLEAR');assert.deepEqual(waits,[400,900]);assert.equal(calls,15);
+});
+test('a visible other run blocks even if the inventory is partial',async()=>{
+  let calls=0;
+  const state=await capacityState(async()=>{calls++;return {total_count:55,workflow_runs:[{id:333}]};},
+    772,{pause:async()=>{throw Error('unexpected wait')}});
+  assert.equal(state,'CAPACITY_OCCUPIED');assert.equal(calls,5);
+});
+test('missing, inconsistent or invalid inventories all fail closed at the bounded retry cap',async()=>{
+  for(const invalid of [null,{total_count:1,workflow_runs:[]},{total_count:1,workflow_runs:[{}]}]){
+    let calls=0;
+    await assert.rejects(capacityState(async()=>{calls++;return invalid},772,{pause:async()=>{}}),/incomplete capacity snapshot/);
+    assert.equal(calls,35);
+  }
 });
