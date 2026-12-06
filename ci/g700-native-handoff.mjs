@@ -117,7 +117,7 @@ async function createOnce(api,ref,computeCommit){
   return c;
 }
 
-export async function sender({api,runId,head,pin,planDigest}){
+export async function sender({api,runId,head,pin,planDigest,canaryStop=STOP}){
   const [run,j,live,req]=await Promise.all([api(REPO,'GET','/actions/runs/'+runId),
     api(REPO,'GET','/actions/runs/'+runId+'/jobs?per_page=50'),getRef(api,REPO,BRANCH),
     loadRequest(api,pin,planDigest)]);
@@ -125,6 +125,8 @@ export async function sender({api,runId,head,pin,planDigest}){
   const seal=await proveSeal(api,run,pin,req),n=pin.generation;
   if(n===STOP)return 'FINAL_CHECKPOINT';
   if(n%100===0)return 'WAIT_FOR_MILESTONE';
+  requireTrue(Number.isInteger(canaryStop)&&canaryStop>=1001&&canaryStop<=STOP,'invalid pilot cap');
+  if(n>=canaryStop)return 'NATIVE_CANARY_COMPLETE';
   const generation=n+1;
   const ref='lab/g700-rich/launch-continuous-g'+generation+'-a1';
   const statuses=['queued','in_progress','waiting','requested','pending'];
@@ -171,7 +173,7 @@ export async function cli(env,command){
   const pin=parsePin(env.GITHUB_EVENT_NAME==='workflow_dispatch'?env.LEAGUE_REQUEST_PIN:lines[1]);
   const api=makeApi(env);
   if(command==='claim')return executionClaim({api,runId,head,pin,planDigest,parentRun:Number(env.LEAGUE_PARENT_RUN)});
-  if(command==='sender')return sender({api,runId,head,pin,planDigest});
+  if(command==='sender')return sender({api,runId,head,pin,planDigest,canaryStop:env.LEAGUE_NATIVE_CANARY_STOP?Number(env.LEAGUE_NATIVE_CANARY_STOP):STOP});
   fail('unsupported native controller command');
 }
 if(process.argv[1]&&import.meta.url.endsWith('/'+process.argv[1].split('/').at(-1))){

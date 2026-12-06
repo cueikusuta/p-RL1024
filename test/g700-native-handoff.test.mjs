@@ -117,3 +117,5 @@ test('invalid requests or unsupported repository are blocked and public reads ne
   assert.equal(spy[0][1],undefined);assert.equal(spy[1][1],'Bearer PRIVATE_FAKE_TOKEN');
   assert.equal(spy[2][1],'Bearer PUBLIC_FAKE_TOKEN');
 });
+
+test('pilot cap stops after the first native child without issuing any next request',async()=>{const x=box(1371);assert.equal(await sender({...x.args,canaryStop:1371}),'NATIVE_CANARY_COMPLETE');assert.equal(x.writes.length,0);});

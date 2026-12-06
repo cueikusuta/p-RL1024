@@ -324,6 +324,7 @@ jobs:
           permission-contents: write
       - name: Verify the seal and request at most one next generation
         env:
+          LEAGUE_NATIVE_CANARY_STOP: '1371'
           GITHUB_TOKEN: ${{ github.token }}
           HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}
         run: node ci/g700-native-handoff.mjs sender
