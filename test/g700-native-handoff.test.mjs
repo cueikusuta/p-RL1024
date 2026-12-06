@@ -119,3 +119,5 @@ test('invalid requests or unsupported repository are blocked and public reads ne
 });
 
 test('pilot cap stops after the first native child without issuing any next request',async()=>{const x=box(1371);assert.equal(await sender({...x.args,canaryStop:1371}),'NATIVE_CANARY_COMPLETE');assert.equal(x.writes.length,0);});
+
+test('sender authenticates its public read with the existing job-scoped token; HTTP errors redact payload',async()=>{let last;const api=makeApi({GITHUB_TOKEN:'FAKE'},async(u,o)=>{last=o;return {ok:false,status:403}},true);await assert.rejects(api('cueikusuta/p-RL1024','GET','/actions/runs'),{message:'public GET actions HTTP 403'});assert.equal(last.headers.Authorization,'Bearer FAKE');});

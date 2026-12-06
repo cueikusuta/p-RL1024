@@ -29,19 +29,19 @@ export function parsePin(line){
   return {ref:m[1],generation:Number(m[2]),attempt:Number(m[3]),commit:m[4],digest:m[5]};
 }
 
-export function makeApi(env, fetchImpl=globalThis.fetch){
+export function makeApi(env, fetchImpl=globalThis.fetch, publicAuthenticatedReads=false){
   requireTrue(!env.GITHUB_API_URL||env.GITHUB_API_URL==='https://api.github.com','unexpected GitHub API origin');
   return async(repo,method,path,data)=>{
     requireTrue(repo===REPO||repo===STORE,'repository outside handoff scope');
     requireTrue(/^\/[a-z]/.test(path)&&!path.includes('..'),'unexpected API path');
     const token=repo===STORE?env.HANDOFF_TOKEN:env.GITHUB_TOKEN;
-    const anonymous=repo===REPO&&method==='GET';
+    const anonymous=repo===REPO&&method==='GET'&&!publicAuthenticatedReads;
     requireTrue(anonymous||(typeof token==='string'&&token.length>0),'handoff token unavailable');
     const r=await fetchImpl('https://api.github.com/repos/'+repo+path,{method,
       redirect:'error',signal:AbortSignal.timeout(method==='GET'?40000:20000),
       headers:{...(anonymous?{}:{Authorization:'Bearer '+token}),Accept:'application/vnd.github+json',
         'Content-Type':'application/json','X-GitHub-Api-Version':'2022-11-28'},...(data===undefined?{}:{body:JSON.stringify(data)})});
-    if(!r.ok){const e=Error('GitHub request rejected ('+r.status+')');e.status=r.status;throw e;}
+    if(!r.ok){const tag=path.split('/')[1];const groups=['actions','git','contents','releases'];const e=Error((repo===REPO?'public':'handoff')+' '+method+' '+(groups.includes(tag)?tag:'other')+' HTTP '+r.status);e.status=r.status;throw e;}
     return r.status===204?null:r.json();
   };
 }
@@ -171,12 +171,12 @@ export async function cli(env,command){
   const planDigest=lines[0]?.split(' ')[2];
   requireTrue(lines.length===4&&hex(planDigest,64),'pinned plan unavailable');
   const pin=parsePin(env.GITHUB_EVENT_NAME==='workflow_dispatch'?env.LEAGUE_REQUEST_PIN:lines[1]);
-  const api=makeApi(env);
+  const api=makeApi(env,globalThis.fetch,command==='sender');
   if(command==='claim')return executionClaim({api,runId,head,pin,planDigest,parentRun:Number(env.LEAGUE_PARENT_RUN)});
   if(command==='sender')return sender({api,runId,head,pin,planDigest,canaryStop:env.LEAGUE_NATIVE_CANARY_STOP?Number(env.LEAGUE_NATIVE_CANARY_STOP):STOP});
   fail('unsupported native controller command');
 }
 if(process.argv[1]&&import.meta.url.endsWith('/'+process.argv[1].split('/').at(-1))){
   try{console.log(await cli(process.env,process.argv[2]));}
-  catch(_){console.error('League native handoff failed closed. No private data emitted.');process.exitCode=1;}
+  catch(error){const m=error?.message;const api=/^(?:public|handoff) (?:GET|POST) (?:actions|git|contents|releases|other) HTTP [1-5][0-9]{2}$/.test(m);const known=new Set(['unexpected GitHub API origin','repository outside handoff scope','unexpected API path','handoff token unavailable','private request pin changed','invalid native request lineage','unverified sender identity','required training jobs did not finish successfully','learner validation missing','current seal missing','previous seal or archive index mismatch','archive not verified','report blob invalid','sealed validation or prior digest mismatch','invalid pilot cap','incomplete capacity snapshot','missing private commit','private ref readback failed','isolated branch changed before dispatch','native execution origin mismatch','native execution was not authorized','duplicate generation, reconcile before continuing','outside isolated native branch','pinned plan unavailable','invalid launch pointer','unsupported native controller command']);console.error('League native handoff failed closed: '+(api||known.has(m)?m:'transport or decoding error'));process.exitCode=1;}
 }
