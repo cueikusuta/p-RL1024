@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {parsePin,makeApi,sender,executionClaim} from '../ci/g700-native-handoff.mjs';
+import {parsePin,makeApi,sender,executionClaim,proveClaimRunnerIdentity} from '../ci/g700-native-handoff.mjs';
 const P='cueikusuta/p-RL1024', V='cueikusuta/p-rl1024-handoff-private';
 const B='perf/league-private-handoff-synthetic-20261127', W='.github/workflows/g700-rich-parallel.yml';
 const sha=(ch,n=40)=>ch.repeat(n), plan=sha('a',64), sha256=s=>createHash('sha256').update(s).digest('hex');
@@ -132,4 +132,31 @@ test('native claim authenticates only the public Git ref using its existing cont
   await get(P,'GET','/actions/runs/42');
   await get(V,'GET','/git/ref/heads/example');
   assert.deepEqual(headers.map(x=>x[1]),['Bearer repo-read',undefined,'Bearer handoff']);
+});
+
+test('running protected claim requires the exact trusted GitHub context and checked-out source',()=>{
+  const head=sha('1'),run=772;
+  const env={GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted',GITHUB_JOB:'prepare',
+    GITHUB_REPOSITORY:P,GITHUB_REF:'refs/heads/'+B,GITHUB_WORKFLOW_REF:P+'/'+W+'@refs/heads/'+B,
+    GITHUB_SHA:head,GITHUB_WORKFLOW_SHA:head,GITHUB_EVENT_NAME:'workflow_dispatch',
+    GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:String(run)};
+  assert.doesNotThrow(()=>proveClaimRunnerIdentity(env,head,run,head));
+  for(const k of Object.keys(env))assert.throws(()=>proveClaimRunnerIdentity({...env,[k]:'wrong'},head,run,head),/origin mismatch/,k);
+  assert.throws(()=>proveClaimRunnerIdentity(env,sha('2'),run,head),/origin mismatch/);
+});
+
+test('live claim succeeds without the denied Actions REST route; atomic anti-duplicate remains',async()=>{
+  const b=box();await sender(b.args);
+  const pin=parsePin(b.dispatch.inputs.request_pin),runId=b.childId,head=b.head;
+  const runner={checkoutHead:head,env:{GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted',
+    GITHUB_JOB:'prepare',GITHUB_REPOSITORY:P,GITHUB_REF:'refs/heads/'+B,
+    GITHUB_WORKFLOW_REF:P+'/'+W+'@refs/heads/'+B,GITHUB_SHA:head,GITHUB_WORKFLOW_SHA:head,
+    GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:String(runId)}};
+  const api=async(repo,method,path,data)=>{
+    if(repo===P&&path==='/actions/runs/'+runId)throw Error('forbidden anonymous Actions request');
+    return b.api(repo,method,path,data);
+  };
+  const opts={api,runId,head,pin,parentRun:b.runId,planDigest:plan,runner};
+  assert.equal(await executionClaim(opts),'NATIVE_EXECUTION_CLAIMED');
+  await assert.rejects(executionClaim(opts),/duplicate generation/);
 });

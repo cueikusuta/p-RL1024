@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 
 const REPO='cueikusuta/p-RL1024';
@@ -146,12 +147,28 @@ export async function sender({api,runId,head,pin,planDigest,canaryStop=STOP}){
   return 'NATIVE_DISPATCH_ACCEPTED';
 }
 
-export async function executionClaim({api,runId,head,pin,parentRun,planDigest}){
-  const [run,req,receipt,live]=await Promise.all([api(REPO,'GET','/actions/runs/'+runId),
+
+export function proveClaimRunnerIdentity(env,checkoutHead,runId,head){
+  // GitHub supplies these immutable context variables to the running job.
+  // The receiver does not need an extra token permission to query its own run.
+  requireTrue(env.GITHUB_ACTIONS==='true'&&env.RUNNER_ENVIRONMENT==='github-hosted'&&
+    env.GITHUB_JOB==='prepare'&&env.GITHUB_REPOSITORY===REPO&&
+    env.GITHUB_REF==='refs/heads/'+BRANCH&&env.GITHUB_WORKFLOW_REF===REPO+'/'+FILE+'@refs/heads/'+BRANCH&&
+    env.GITHUB_SHA===head&&env.GITHUB_WORKFLOW_SHA===head&&checkoutHead===head&&
+    env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.GITHUB_RUN_ATTEMPT==='1'&&
+    env.GITHUB_RUN_ID===String(runId)&&positiveInt(runId)&&hex(head,40),
+    'native execution origin mismatch');
+}
+
+export async function executionClaim({api,runId,head,pin,parentRun,planDigest,runner=null}){
+  if(runner)proveClaimRunnerIdentity(runner.env,runner.checkoutHead,runId,head);
+  const [run,req,receipt,live]=await Promise.all([runner?null:api(REPO,'GET','/actions/runs/'+runId),
     loadRequest(api,pin,planDigest),readJson(api,STORE,'native-dispatch.json',pin.commit),getRef(api,REPO,BRANCH)]);
-  requireTrue(run.id===runId&&run.run_attempt===1&&run.head_sha===head&&live.object?.sha===head&&
+  const origin=runner||(
+    run?.id===runId&&run.run_attempt===1&&run.head_sha===head&&
     run.head_branch===BRANCH&&run.head_repository?.full_name===REPO&&run.event==='workflow_dispatch'&&
-    run.path===FILE&&run.status==='in_progress'&&positiveInt(parentRun)&&runId!==parentRun,
+    run.path===FILE&&run.status==='in_progress');
+  requireTrue(origin&&live.object?.sha===head&&positiveInt(parentRun)&&runId!==parentRun,
     'native execution origin mismatch');
   requireTrue(pin.attempt===1&&receipt.schema==='league-native-dispatch-v1'&&receipt.generation===pin.generation&&
     receipt.parentRun===parentRun&&req.resume['rich-r0'].run===parentRun&&
@@ -173,7 +190,11 @@ export async function cli(env,command){
   requireTrue(lines.length===4&&hex(planDigest,64),'pinned plan unavailable');
   const pin=parsePin(env.GITHUB_EVENT_NAME==='workflow_dispatch'?env.LEAGUE_REQUEST_PIN:lines[1]);
   const api=makeApi(env,globalThis.fetch,command==='sender',command==='claim');
-  if(command==='claim')return executionClaim({api,runId,head,pin,planDigest,parentRun:Number(env.LEAGUE_PARENT_RUN)});
+  if(command==='claim'){
+    const checkoutHead=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+    const runner={env,checkoutHead};
+    return executionClaim({api,runId,head,pin,planDigest,parentRun:Number(env.LEAGUE_PARENT_RUN),runner});
+  }
   if(command==='sender')return sender({api,runId,head,pin,planDigest,canaryStop:env.LEAGUE_NATIVE_CANARY_STOP?Number(env.LEAGUE_NATIVE_CANARY_STOP):STOP});
   fail('unsupported native controller command');
 }
