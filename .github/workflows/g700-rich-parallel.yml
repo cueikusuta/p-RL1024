@@ -1,0 +1,40 @@
+{
+  "name": "Comprehensive draft 18-actor asynchronous league",
+  "on": {
+    "workflow_dispatch": {
+      "inputs": {
+        "operation": {
+          "description": "Internal workflow operation",
+          "required": true,
+          "type": "choice",
+          "options": [
+            "smoke",
+            "advance"
+          ]
+        },
+        "parent_run": {
+          "description": "Parent Actions run ID",
+          "required": true,
+          "type": "string"
+        },
+        "request_pin": {
+          "description": "Immutable launch commitment digest",
+          "required": false,
+          "type": "string"
+        }
+      }
+    }
+  },
+  "permissions": {},
+  "jobs": {
+    "registration-only": {
+      "if": "${{ false }}",
+      "runs-on": "ubuntu-24.04",
+      "steps": [
+        {
+          "run": "echo Registration only; training cannot run on main."
+        }
+      ]
+    }
+  }
+}
