@@ -350,6 +350,16 @@ await_both() {
  if ((c)); then
   printf 'Rich %s %s subprocess failed (exit %d).\n' "$role" "$who" "$c" >&4
   grep -E '^((Relay diagnostic: [A-Za-z_-]+ HTTP [0-9]+ line [0-9]+)|(Speed controller diagnostic: [A-Za-z]+( [A-Za-z0-9_-]+[.]py:[0-9]+){1,6}))$' "$safe/private.log" >&4 || true
+  if [[ "$role" == learner && "$who" == second ]] && grep -Eq '^Speed controller diagnostic: GradientRejected( |$)' "$safe/private.log"; then
+   LC_ALL=C awk 'index($0,"Gradient worker diagnostic:") {
+    seen++
+    if ($0 ~ /^Gradient worker diagnostic: (receipt-hash|magnet-replay|phase-missing|objective-nonfinite|policy-probability|target-nonfinite|value-invalid|neurd-shape|neurd-nonfinite)[.]( (speed_warm_learner|shared_league_learner|two_player|integrated_policy_v1)[.]py:[0-9]+)*$/) {
+      if (NF <= 9) category=$4
+      sub(/[.]$/, "", category)
+    }
+  }
+  END { if (seen == 1 && category != "") print "Gradient rejection category: " category }' "$safe/private.log" >&4 || true
+  fi
   return "$c"
  fi
  p1='' p2=''
