@@ -1,5 +1,5 @@
 {
-  "name": "Comprehensive draft 18-actor asynchronous league",
+  "name": "League native dispatch permission smoke",
   "on": {
     "workflow_dispatch": {
       "inputs": {
@@ -23,16 +23,53 @@
           "type": "string"
         }
       }
+    },
+    "push": {
+      "branches": [
+        "dot/native-league-dispatch-smoke-20261206"
+      ],
+      "paths": [
+        ".github/workflows/g700-rich-parallel.yml"
+      ]
     }
   },
   "permissions": {},
+  "concurrency": {
+    "group": "league-native-dispatch-smoke-20261206",
+    "cancel-in-progress": false
+  },
   "jobs": {
-    "registration-only": {
-      "if": "${{ false }}",
+    "seed": {
+      "if": "${{ github.ref == 'refs/heads/dot/native-league-dispatch-smoke-20261206' && github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1 && github.event_name == 'push' }}",
       "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 2,
+      "permissions": {
+        "actions": "write"
+      },
       "steps": [
         {
-          "run": "echo Registration only; training cannot run on main."
+          "name": "Request one inert child workflow",
+          "env": {
+            "GITHUB_TOKEN": "${{ github.token }}",
+            "WORKFLOW_REF": "dot/native-league-dispatch-smoke-20261206",
+            "PARENT_RUN": "${{ github.run_id }}"
+          },
+          "run": "set -euo pipefail\npayload=$(jq -cn --arg ref \"$WORKFLOW_REF\" --arg run \"$PARENT_RUN\" '{ref:$ref,inputs:{operation:\"smoke\",parent_run:$run}}')\ncurl --silent --show-error --fail --retry 0 --max-time 20 \\\n  --request POST --header \"Authorization: Bearer $GITHUB_TOKEN\" \\\n  --header \"Accept: application/vnd.github+json\" --header \"Content-Type: application/json\" \\\n  --data \"$payload\" \"$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/g700-rich-parallel.yml/dispatches\"\necho 'Dispatch accepted; the child run is verified separately.'"
+        }
+      ]
+    },
+    "child": {
+      "if": "${{ github.ref == 'refs/heads/dot/native-league-dispatch-smoke-20261206' && github.repository == 'cueikusuta/p-RL1024' && github.run_attempt == 1 && github.event_name == 'workflow_dispatch' && inputs.operation == 'smoke' }}",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 2,
+      "permissions": {},
+      "steps": [
+        {
+          "name": "Confirm inert native handoff",
+          "env": {
+            "PARENT_RUN": "${{ inputs.parent_run }}"
+          },
+          "run": "set -euo pipefail\n[[ \"$PARENT_RUN\" =~ ^[0-9]+$ ]]\necho \"SMOKE_ONLY_FROM_PARENT=$PARENT_RUN\"\necho \"No training, model loads, checkout or storage.\""
         }
       ]
     }
