@@ -121,3 +121,15 @@ test('invalid requests or unsupported repository are blocked and public reads ne
 test('pilot cap stops after the first native child without issuing any next request',async()=>{const x=box(1371);assert.equal(await sender({...x.args,canaryStop:1371}),'NATIVE_CANARY_COMPLETE');assert.equal(x.writes.length,0);});
 
 test('sender authenticates its public read with the existing job-scoped token; HTTP errors redact payload',async()=>{let last;const api=makeApi({GITHUB_TOKEN:'FAKE'},async(u,o)=>{last=o;return {ok:false,status:403}},true);await assert.rejects(api('cueikusuta/p-RL1024','GET','/actions/runs'),{message:'public GET actions HTTP 403'});assert.equal(last.headers.Authorization,'Bearer FAKE');});
+
+test('native claim authenticates only the public Git ref using its existing contents-read token',async()=>{
+  const headers=[];
+  const get=makeApi({GITHUB_TOKEN:'repo-read',HANDOFF_TOKEN:'handoff'},async(url,{headers:h})=>{
+    headers.push([url,h.Authorization]);
+    return {ok:true,status:200,json:async()=>({})};
+  },false,true);
+  await get(P,'GET','/git/ref/heads/'+B);
+  await get(P,'GET','/actions/runs/42');
+  await get(V,'GET','/git/ref/heads/example');
+  assert.deepEqual(headers.map(x=>x[1]),['Bearer repo-read',undefined,'Bearer handoff']);
+});

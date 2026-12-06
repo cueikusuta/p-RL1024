@@ -89,6 +89,7 @@ jobs:
       - name: Claim a single native generation before preparing relay
         if: github.event_name == 'workflow_dispatch'
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           HANDOFF_TOKEN: ${{ steps.scoped.outputs.token }}
         run: node ci/g700-native-handoff.mjs claim
       - name: prepare

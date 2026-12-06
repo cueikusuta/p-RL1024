@@ -29,13 +29,14 @@ export function parsePin(line){
   return {ref:m[1],generation:Number(m[2]),attempt:Number(m[3]),commit:m[4],digest:m[5]};
 }
 
-export function makeApi(env, fetchImpl=globalThis.fetch, publicAuthenticatedReads=false){
+export function makeApi(env, fetchImpl=globalThis.fetch, publicAuthenticatedReads=false, publicAuthenticatedGitReads=false){
   requireTrue(!env.GITHUB_API_URL||env.GITHUB_API_URL==='https://api.github.com','unexpected GitHub API origin');
   return async(repo,method,path,data)=>{
     requireTrue(repo===REPO||repo===STORE,'repository outside handoff scope');
     requireTrue(/^\/[a-z]/.test(path)&&!path.includes('..'),'unexpected API path');
     const token=repo===STORE?env.HANDOFF_TOKEN:env.GITHUB_TOKEN;
-    const anonymous=repo===REPO&&method==='GET'&&!publicAuthenticatedReads;
+    const anonymous=repo===REPO&&method==='GET'&&!publicAuthenticatedReads&&
+      !(publicAuthenticatedGitReads&&path.startsWith('/git/'));
     requireTrue(anonymous||(typeof token==='string'&&token.length>0),'handoff token unavailable');
     const r=await fetchImpl('https://api.github.com/repos/'+repo+path,{method,
       redirect:'error',signal:AbortSignal.timeout(method==='GET'?40000:20000),
@@ -171,7 +172,7 @@ export async function cli(env,command){
   const planDigest=lines[0]?.split(' ')[2];
   requireTrue(lines.length===4&&hex(planDigest,64),'pinned plan unavailable');
   const pin=parsePin(env.GITHUB_EVENT_NAME==='workflow_dispatch'?env.LEAGUE_REQUEST_PIN:lines[1]);
-  const api=makeApi(env,globalThis.fetch,command==='sender');
+  const api=makeApi(env,globalThis.fetch,command==='sender',command==='claim');
   if(command==='claim')return executionClaim({api,runId,head,pin,planDigest,parentRun:Number(env.LEAGUE_PARENT_RUN)});
   if(command==='sender')return sender({api,runId,head,pin,planDigest,canaryStop:env.LEAGUE_NATIVE_CANARY_STOP?Number(env.LEAGUE_NATIVE_CANARY_STOP):STOP});
   fail('unsupported native controller command');
