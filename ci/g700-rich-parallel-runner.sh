@@ -46,6 +46,11 @@ pinned() {
 phase=plan
 mapfile -t launch <"$root/ci/g700-rich-parallel-launch.txt"
 [[ "${#launch[@]}" == 4 ]]
+if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+ [[ "${LEAGUE_REQUEST_PIN:?}" =~ ^lab/g700-rich/launch-continuous-g[0-9]{4}-a1\ [a-f0-9]{40}\ [a-f0-9]{64}$ ]]
+ [[ "${LEAGUE_PARENT_RUN:?}" =~ ^[0-9]+$ ]]
+ launch[1]="$LEAGUE_REQUEST_PIN"
+fi
 read -r plan_ref plan_commit plan_digest <<<"${launch[0]}"
 read -r request_ref request_commit request_digest <<<"${launch[1]}"
 [[ "$plan_ref" =~ ^lab/g700-rich/plan-[a-z0-9-]+$ && "$request_ref" =~ ^lab/g700-rich/launch-[a-z0-9-]+$ ]]
