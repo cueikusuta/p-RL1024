@@ -160,7 +160,7 @@ jobs:
             frozen/actor/
             frozen/model-pin.json
             frozen/selection.json
-          retention-days: 90
+          retention-days: 7
           if-no-files-found: error
 
   evaluate:
@@ -287,7 +287,7 @@ jobs:
         with:
           name: rnad-i5-posttrain-aq-part${{ matrix.part }}
           path: result/result.json
-          retention-days: 90
+          retention-days: 7
           if-no-files-found: warn
 
   summarize:
@@ -404,7 +404,7 @@ jobs:
         with:
           name: rnad-i5-posttrain-aq-final-report
           path: final/
-          retention-days: 90
+          retention-days: 7
           if-no-files-found: warn
       - name: Record the AQ-only evaluation in Issue 5 for asynchronous visibility
         if: success()
